@@ -28,6 +28,7 @@ export default function Home() {
   const car = user?.car
   const trips = useApi(car && favorites.any && has('carburantes')
     ? `/analytics/plan?origin=${car.city}&fuel=${car.fuel}&consumption=${car.consumption}&people=${car.people}` : null)
+  const alerts = useApi(favorites.any && has('trafico') ? '/analytics/traffic?important=true' : null)
   useTitle('Hoy')
 
   if (!overview.data) return <div className="page page-top"><Load state={overview} /></div>
@@ -47,7 +48,7 @@ export default function Home() {
       <div className="range-hero">
         <header>
           <p>{capital(longDay(isoDay()))}</p>
-          {mine.length > 0 && <Mine items={mine} trips={trips.data} has={has} />}
+          {mine.length > 0 && <Mine items={mine} trips={trips.data} alerts={alerts.data?.items} has={has} />}
           <Title>{!slopes ? 'Cuánta nieve hay hoy' : open.length ? `Hoy abren ${open.length} de ${items.length} estaciones` : 'Hoy no consta ninguna estación abierta'}</Title>
           {!slopes && snow(snowiest) > 0 && (
             <p>Donde más hay es en{' '}
@@ -92,8 +93,16 @@ export default function Home() {
   )
 }
 
+/** Si hay cortes o nieve en los accesos de una favorita, se dice en su tarjeta. */
+function Alert({ items }) {
+  if (!items.length) return <span>Accesos: sin cortes ni nieve</span>
+  const first = items[0]
+  const text = first.type === 'corte' ? 'Carretera cortada' : first.description.toLowerCase().includes('cadenas') || first.description.includes('cadenes') ? 'Cadenas' : 'Nieve o hielo'
+  return <span className="alert-text">⚠ {text}{first.road && ` en la ${first.road}`}{items.length > 1 && ` y ${items.length - 1} más`}</span>
+}
+
 /** Lo primero que ve quien tiene favoritas: como estan hoy. */
-const Mine = ({ items, trips, has }) => (
+const Mine = ({ items, trips, alerts, has }) => (
   <>
     <h1>{items.length === 1 ? 'Tu estación, hoy' : 'Tus estaciones, hoy'}</h1>
     <ul className="mine">{items.map((i) => (
@@ -104,6 +113,7 @@ const Mine = ({ items, trips, has }) => (
         <span>Nieve: {num(i.weather?.snow_depth_cm, ' cm')}</span>
         {!has('pistas') && i.weather && <span>De {num(i.weather.temp_min_c)} a {num(i.weather.temp_max_c)} °C</span>}
         {has('afluencia') && <span>Gente: {CROWD[i.crowd_level]?.toLowerCase() ?? 'sin dato'}</span>}
+        {alerts && <Alert items={alerts.filter((a) => a.resorts.includes(i.resort.id))} />}
         {trips && <span>Ir y volver: {eur([...trips.items, ...trips.excluded].find((t) => t.resort.id === i.resort.id)?.trip.total_eur)}</span>}
       </Link></li>
     ))}</ul>

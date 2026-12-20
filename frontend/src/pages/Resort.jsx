@@ -3,6 +3,7 @@ import { Link, NavLink, useParams } from 'react-router-dom'
 import { CitySelect, FuelSelect, useCar } from '../components/car.jsx'
 import { SnowSlopesChart } from '../components/charts.jsx'
 import Map, { placeMarker, resortMarker } from '../components/Map.jsx'
+import { Incidents, TrafficFreshness, trafficMarker } from '../components/traffic.jsx'
 import { Bar, ErrorNotice, Field, Freshness, Light, Load, Select } from '../components/ui.jsx'
 import { CALENDAR, CROWD, REGIONS, day, dec, eur, isoDay, litre, longDay, num } from '../format.js'
 import { useApi, useFavorites, useSources, useTitle } from '../hooks.jsx'
@@ -244,8 +245,34 @@ function Trip({ id, item }) {
           )
         )}</Load></div>
       </div>
-      <div style={{ marginTop: '2rem' }}>
+      {has('trafico') && <Access id={id} item={item} has={has} />}
+      {!has('trafico') && <div style={{ marginTop: '2rem' }}>
         <Map label={`Dónde está ${item.resort.name}`} markers={[(has('pistas') ? resortMarker : placeMarker)(item)]} view={[[item.resort.lat - 0.35, item.resort.lon - 0.5], [item.resort.lat + 0.2, item.resort.lon + 0.5]]} />
+      </div>}
+    </section>
+  )
+}
+
+/** Avisos de trafico en los accesos, con su mapa. */
+function Access({ id, item, has }) {
+  const state = useApi(`/analytics/resorts/${id}/access`)
+  const data = state.data
+  return (
+    <section style={{ marginTop: '2rem' }}>
+      <h2>Cómo están las carreteras</h2>
+      <p className="prose">Incidencias de tráfico a menos de 40 km del acceso, de la DGT y del Servei Català de Trànsit.</p>
+      <Load state={state}>{(d) => (
+        <>
+          {d.notes.map((n) => <p key={n} className="notice">{n}</p>)}
+          <Incidents important={d.important} others={d.others} where={(i) => `a ${num(i.distance_km)} km`}
+            calm="Sin avisos de carreteras cortadas ni de nieve cerca del acceso." />
+          <TrafficFreshness sources={d.sources} />
+        </>
+      )}</Load>
+      <div style={{ marginTop: '1.2rem' }}>
+        <Map label={`Dónde está ${item.resort.name} y sus avisos de tráfico`}
+          markers={[(has('pistas') ? resortMarker : placeMarker)(item), ...(data?.important ?? []).map((i) => trafficMarker(i))]}
+          view={[[item.resort.lat - 0.35, item.resort.lon - 0.5], [item.resort.lat + 0.2, item.resort.lon + 0.5]]} />
       </div>
     </section>
   )

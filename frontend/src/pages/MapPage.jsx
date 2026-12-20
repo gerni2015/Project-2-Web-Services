@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, useOutletContext } from 'react-router-dom'
 import { FuelSelect, useCar } from '../components/car.jsx'
 import Map, { placeMarker, resortMarker } from '../components/Map.jsx'
+import { Incident, TrafficFreshness, trafficMarker } from '../components/traffic.jsx'
 import { ErrorNotice, Light, LightIcon, Load, Segmented, Select } from '../components/ui.jsx'
 import { CROWD, REGIONS, litre, num } from '../format.js'
 import { useApi, useAuth, useFavorites, useSources, useTitle } from '../hooks.jsx'
@@ -15,9 +16,11 @@ export default function MapPage() {
   const slopes = has('pistas')
   const [filter, setFilter] = useState({ region: '', open: false, mine: false, snow: '0' })
   const [gas, setGas] = useState(false)
+  const [roads, setRoads] = useState(false)
   const [fuel, setFuel] = useState(car.fuel)
   const [picked, setPicked] = useState(null)
   const stations = useApi(gas ? `/analytics/fuel/stations?fuel=${fuel}` : null)
+  const traffic = useApi(roads ? '/analytics/traffic' : null)
   useTitle('Mapa')
   if (!overview.data) return <div className="page page-top"><Load state={overview} /></div>
 
@@ -29,12 +32,15 @@ export default function MapPage() {
   const prices = gas ? stations.data?.items ?? [] : []
   const resort = shown.find((i) => i.resort.id === picked)
   const station = prices.find((s) => s.id === picked)
+  const incidents = roads ? traffic.data?.items ?? [] : []
+  const incident = incidents.find((i) => i.id === picked)
   const zone = all.filter((i) => !filter.region || i.resort.region === filter.region)
 
   const markers = [
     ...shown.map((i) => (slopes ? resortMarker : placeMarker)(i, {
       ...(!slopes && { kind: 'price', text: num(i.weather?.snow_depth_cm, ' cm') }), selected: i === resort, title: `${i.resort.name}, ver datos`, onClick: () => setPicked(i.resort.id) })),
     // Precio escrito en las 60 mas baratas; el resto, un punto, para que el mapa se entienda.
+    ...incidents.map((i) => trafficMarker(i, { selected: i === incident, onClick: () => setPicked(i.id) })),
     ...prices.map((s, n) => ({
       id: s.id, lat: s.lat, lon: s.lon, kind: n < 60 ? 'price' : 'dot', text: n < 60 ? litre(s.price).replace(' €/l', '') : '',
       selected: s === station, title: `Gasolinera en ${s.town}, ${litre(s.price)}`, onClick: () => setPicked(s.id) })),
@@ -50,10 +56,12 @@ export default function MapPage() {
         {slopes && <Check checked={filter.open} onChange={(v) => set('open', v)}>Solo abiertas</Check>}
         {user && <Check checked={filter.mine} onChange={(v) => set('mine', v)}>Solo mis favoritas</Check>}
         {has('carburantes') && <Check checked={gas} onChange={setGas}>Ver gasolineras</Check>}
+        {has('trafico') && <Check checked={roads} onChange={setRoads}>Ver tráfico</Check>}
         {gas && <FuelSelect label={<span className="sr">Combustible</span>} value={fuel} onChange={(e) => setFuel(e.target.value)} />}
       </div>
       {gas && <ErrorNotice error={stations.error} retry={stations.reload} />}
       {gas && stations.data?.total === 0 && <p className="notice">No hay precios de carburante guardados.</p>}
+      {roads && <ErrorNotice error={traffic.error} retry={traffic.reload} />}
       <div className="mapview">
         <Map big label="Mapa de estaciones de esquí" markers={markers} view={zone.map((i) => [i.resort.lat, i.resort.lon])} />
         <aside>
@@ -67,7 +75,8 @@ export default function MapPage() {
                 <Link to="/carburantes">Ver precios de tu ruta</Link>
               </div>
             )}
-            {!resort && !station && <p className="muted hint">Pulsa una estación para ver cómo está hoy.</p>}
+            {incident && <div className="card"><ul className="incidents"><Incident item={incident} /></ul></div>}
+            {!resort && !station && !incident && <p className="muted hint">Pulsa una estación para ver cómo está hoy.</p>}
           </div>
           {shown.length === 0 ? <p className="notice">Ninguna estación cumple estos filtros.</p> : (
             <ul className="picks">{shown.map((i) => (
@@ -77,6 +86,10 @@ export default function MapPage() {
               </button></li>
             ))}</ul>
           )}
+          {roads && traffic.data && <>
+            <p className="small muted">{traffic.data.total} incidencias de tráfico: con «!», carreteras cortadas o nieve. {traffic.data.notes.join(' ')}</p>
+            <TrafficFreshness sources={traffic.data.sources} />
+          </>}
           <p className="small muted">{slopes ? 'El porcentaje es la parte de pistas abiertas.' : 'Los centímetros son el espesor de nieve a media altura, según Open-Meteo.'}</p>
         </aside>
       </div>

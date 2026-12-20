@@ -3,7 +3,7 @@ import { NavLink, Navigate, useParams } from 'react-router-dom'
 import { api } from '../api.js'
 import { UsageChart } from '../components/charts.jsx'
 import { Dialog, ErrorNotice, Field, LightIcon, Load, Pager, Segmented, Select, fieldErrors } from '../components/ui.jsx'
-import { SOURCES, dec, moment, num } from '../format.js'
+import { dec, moment, num } from '../format.js'
 import { useApi, useAuth, useTitle } from '../hooks.jsx'
 
 const TABS = { usuarios: ['Usuarios', Users], datos: ['Datos guardados', RawData], uso: ['Uso', Usage], fuentes: ['Fuentes', Sources], estado: ['Estado', Health] }
@@ -191,25 +191,34 @@ function RawData() {
 }
 
 /* --- Fuentes --- */
+const FEEDS = {
+  meteo: ['Nieve y tiempo: Open-Meteo', 'Se actualiza cada hora.'],
+  dgt: ['Tráfico: DGT', 'Incidencias de Aragón (y las pocas de Cataluña que da la DGT). Cada 15 minutos.'],
+  sct: ['Tráfico: Servei Català de Trànsit', 'Incidencias de Cataluña. Cada 15 minutos.'],
+}
+
 function Sources() {
+  const [feed, setFeed] = useState('meteo')
   const [page, setPage] = useState(1)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
-  const state = useApi(`/etl/meteo/history?page=${page}&limit=10`)
+  const state = useApi(`/etl/${feed}/history?page=${page}&limit=10`)
+  const pick = (value) => { setFeed(value); setPage(1); setError(null) }
   const update = async () => {
     setBusy(true)
     setError(null)
-    await api('/etl/meteo/run', { method: 'POST' }).catch(setError)
+    await api(`/etl/${feed}/run`, { method: 'POST' }).catch(setError)
     setBusy(false)
     state.reload()
   }
   return (
     <section>
+      <Segmented legend="Fuente" name="feed" value={feed} onChange={pick} options={[['meteo', 'Tiempo'], ['dgt', 'DGT'], ['sct', 'SCT']]} />
       <div className="row">
-        <h2>{SOURCES.meteo}: Open-Meteo</h2>
+        <h2>{FEEDS[feed][0]}</h2>
         <button type="button" className="btn" disabled={busy} onClick={update}>{busy ? 'Actualizando…' : 'Actualizar ahora'}</button>
       </div>
-      <p className="prose">Se actualiza sola. Si falla, la web sigue enseñando los últimos datos buenos.</p>
+      <p className="prose">{FEEDS[feed][1]} Se actualiza sola. Si falla, la web sigue enseñando los últimos datos buenos.</p>
       <ErrorNotice error={error} />
       <Load state={state}>{(data) => (data.items.length === 0 ? <p className="notice">Todavía no se ha actualizado nunca.</p> : (
         <>

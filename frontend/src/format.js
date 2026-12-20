@@ -31,7 +31,7 @@ export const REGIONS = { aragon: 'Aragón', catalunya: 'Catalunya', andorra: 'An
 export const CROWD = { 1: 'Poca', 2: 'Media', 3: 'Mucha' }
 export const EXPECTED = { low: 'Poca gente', medium: 'Gente media', high: 'Mucha gente' }
 export const CALENDAR = { low: 'Día laborable', medium: 'Fin de semana', high: 'Festivo o vacaciones' }
-export const SOURCES = { pistas: 'Pistas', meteo: 'Nieve y tiempo', afluencia: 'Gente', carburantes: 'Carburantes' }
+export const SOURCES = { pistas: 'Pistas', meteo: 'Nieve y tiempo', afluencia: 'Gente', carburantes: 'Carburantes', trafico: 'Tráfico' }
 export const FUELS = { diesel: 'Diésel', gas95: 'Gasolina 95', gas98: 'Gasolina 98' }
 export const lightLabel = (item) =>
   item.slopes?.is_open === false ? 'Cerrada' : { green: 'Buen día', yellow: 'Con pegas', red: 'Mal día', unknown: 'Sin informar' }[item.light.color]

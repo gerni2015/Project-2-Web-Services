@@ -279,3 +279,17 @@ dialog h2 { margin-bottom: 1rem; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Trafico: cortes y nieve en rojo; el resto, discreto */
+.incidents { display: grid; gap: 0.5rem; margin: 0.8rem 0; }
+.incident { display: grid; gap: 0.15rem; padding: 0.6rem 0.8rem; border-left: 4px solid var(--unknown); background: var(--shade); border-radius: 0 5px 5px 0; }
+.incident.hot { border-left-color: var(--red); background: #fbe6e9; }
+.more { margin: 0.6rem 0; }
+.more summary { cursor: pointer; font-weight: 600; padding: 0.3rem 0; }
+.on-way { margin: 1.2rem 0; padding: 1rem 1.2rem; border: 1.5px solid var(--shadow); border-radius: 6px; }
+.on-way.warn { border-color: var(--red); }
+.on-way h2 { font-size: 1.25rem; }
+.alert-text { color: var(--red); font-weight: 650; }
+.pin.traffic { width: 0.9rem; height: 0.9rem; padding: 0; border-radius: 50%; justify-content: center; background: var(--unknown); border-color: var(--snow); }
+.pin.traffic.hot { width: 1.35rem; height: 1.35rem; background: var(--red); color: #fff; font-size: 0.85rem; }
+.pin.traffic.selected { outline: 3px solid var(--ink); }

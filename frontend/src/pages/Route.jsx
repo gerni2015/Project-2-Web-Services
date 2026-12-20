@@ -3,6 +3,7 @@ import { Link, useOutletContext, useSearchParams } from 'react-router-dom'
 import { api } from '../api.js'
 import { CarFields, CitySelect, carBody, carProblem, useCar } from '../components/car.jsx'
 import Map, { placeMarker, resortMarker } from '../components/Map.jsx'
+import { Incidents, TrafficFreshness, trafficMarker } from '../components/traffic.jsx'
 import { ErrorNotice, Freshness, Light, Select } from '../components/ui.jsx'
 import { CROWD, dec, duration, eur, litre, num } from '../format.js'
 import { resortOptions, useAuth, useFavorites, useTitle, useSources } from '../hooks.jsx'
@@ -132,17 +133,21 @@ function Result({ data, from }) {
         <div><dt>Gasto total</dt><dd>{eur(trip.total_eur)}<small>{dec(data.litres)} litros, sin peajes</small></dd></div></>
           : <div><dt>Combustible</dt><dd>{dec(data.litres)} litros<small>ida y vuelta</small></dd></div>}
       </dl>
+      {has('trafico') && <OnTheWay traffic={data.traffic} />}
       <Stop stop={stop} picked={picked} setPicked={setPicked} missing={data.missing.length > 0} prices={prices} />
       <Map label={`Ruta de ${origin.name} a ${resort.name}`} line={line} dashed={route.estimated} view={route.points}
         markers={[
           { id: 'start', lat: origin.lat, lon: origin.lon, kind: 'start', text: origin.name },
           (has('pistas') ? resortMarker : placeMarker)(arrival),
+          ...(has('trafico') ? data.traffic.items.filter((i) => i.important).map((i) => trafficMarker(i)) : []),
           ...stop.options.map((o, i) => ({
             id: o.id, lat: o.lat, lon: o.lon, kind: 'price', text: `${o.town} ${litre(o.price)}`, selected: i === picked, onClick: () => setPicked(i) })),
         ]} />
       <p className="small muted" style={{ marginTop: '0.5rem' }}>{route.estimated
         ? 'Ahora no podemos calcular la ruta por carretera: la línea es recta y los kilómetros, aproximados.'
-        : 'Ruta por carretera de OSRM, con datos de OpenStreetMap. No tiene en cuenta el tráfico, los puertos cerrados ni si hacen falta cadenas.'}</p>
+        : has('trafico')
+          ? 'Ruta por carretera de OSRM, con datos de OpenStreetMap. No se desvía por los cortes: mira los avisos de tráfico.'
+          : 'Ruta por carretera de OSRM, con datos de OpenStreetMap. No tiene en cuenta el tráfico, los puertos cerrados ni si hacen falta cadenas.'}</p>
       {prices && data.notes.map((n) => <p key={n} className="small muted">{n}</p>)}
       <div className="card" style={{ marginTop: '1.2rem' }}>
         <h3>Al llegar a {resort.name}</h3>
@@ -156,6 +161,20 @@ function Result({ data, from }) {
       </p>
       <Freshness sources={data.sources.slice(0, 2)} />
     </>
+  )
+}
+
+/** Avisos de trafico a menos de 1 km de la ruta, en el orden en que te los encuentras. */
+function OnTheWay({ traffic }) {
+  const hot = traffic.items.filter((i) => i.important)
+  return (
+    <section className={`on-way${hot.length ? ' warn' : ''}`} aria-label="Tráfico en tu ruta">
+      <h2>{!traffic.checked ? 'Tráfico en tu ruta' : hot.length ? `${hot.length === 1 ? 'Un aviso' : `${hot.length} avisos`} en tu ruta` : 'Sin cortes ni nieve en tu ruta'}</h2>
+      <Incidents important={hot} others={traffic.items.filter((i) => !i.important)} where={(i) => `km ${num(i.route_km)} de tu ruta`}
+        calm={traffic.checked ? 'No hay carreteras cortadas ni avisos de nieve a menos de 1 km de tu camino.' : 'No hemos podido revisar el camino.'} />
+      {traffic.notes.map((n) => <p key={n} className="small muted">{n}</p>)}
+      <TrafficFreshness sources={traffic.sources} />
+    </section>
   )
 }
 
