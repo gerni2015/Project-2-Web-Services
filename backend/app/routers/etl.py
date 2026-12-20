@@ -25,13 +25,14 @@ def _encode(doc):
     return jsonable_encoder(doc, custom_encoder={ObjectId: str})
 
 
-@router.post("/{source}/run", status_code=202, responses=errors(400, 401, 403, 409))
+@router.post("/{source}/run", status_code=202, responses=errors(400, 401, 403, 409, 503))
 async def run_now(source: SourceName, request: Request, db: Db, background: BackgroundTasks):
     """Lanza ahora el ETL de la fuente y contesta al momento (202) con el id de la ejecución.
 
     El ETL sigue en segundo plano: su resultado sale en `/history` y en `/results` (`last_run`), con
     `status` "running" mientras dura y luego "ok" o "error". Si falla, se conservan los datos anteriores.
-    Da 409 si esa fuente ya se está actualizando.
+    Da 409 si esa fuente ya se está actualizando, y 503 (con `Retry-After`) si está en pausa porque ha fallado
+    3 veces seguidas (circuit breaker): pasados 30 minutos se permite una llamada de prueba.
     """
     redis = request.app.state.redis
     run = await etl.start(db, redis, source.value, "manual")

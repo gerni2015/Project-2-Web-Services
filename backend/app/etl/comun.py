@@ -25,6 +25,9 @@ from ..logs import event, setup_logging
 
 RETRY_MINUTES = 5
 LOCK_SECONDS = 120  # lo que puede durar, como mucho, una ejecucion (la DGT: 2 intentos de 40 s)
+# Circuit breaker: tras 3 fallos seguidos, la fuente se deja en paz 30 minutos (se sirven los datos guardados).
+# Pasado ese rato se permite una sola llamada de prueba: si sale bien, todo sigue normal; si no, otra pausa.
+FAILURES_TO_PAUSE, PAUSE_MINUTES = 3, 30
 
 
 @dataclass(frozen=True)
@@ -53,8 +56,32 @@ async def load(db, name: str, docs: list[dict], now: datetime) -> None:
         await source.after_load(db, name, now)
 
 
+async def circuit(db, name: str, now: datetime) -> dict:
+    """El estado del circuit breaker de una fuente, sacado de su historial (vale para la API y el programador).
+
+    closed: se la llama normal. open: ha fallado 3 veces seguidas y no se la llama hasta `paused_until`.
+    half_open: la pausa ha pasado y la siguiente llamada es la de prueba.
+    """
+    recent = await db.etl_runs.find({"source": name, "status": {"$in": ["ok", "error"]}}) \
+        .sort("started_at", -1).limit(FAILURES_TO_PAUSE).to_list()
+    if len(recent) < FAILURES_TO_PAUSE or any(r["status"] == "ok" for r in recent):
+        return {"circuit": "closed", "paused_until": None}
+    until = recent[0]["started_at"] + timedelta(minutes=PAUSE_MINUTES)
+    return {"circuit": "open", "paused_until": until} if now < until else {"circuit": "half_open", "paused_until": None}
+
+
 async def start(db, redis, name: str, trigger: str) -> dict:
-    """Reserva la fuente y apunta la ejecucion en `etl_runs` como "running". Da 409 si ya esta en marcha."""
+    """Reserva la fuente y apunta la ejecucion en `etl_runs` como "running".
+
+    Da 503 si la fuente esta en pausa (circuit breaker) y 409 si ya esta en marcha.
+    """
+    paused_until = (await circuit(db, name, datetime.now(UTC)))["paused_until"]
+    if paused_until:
+        wait = max(1, round((paused_until - datetime.now(UTC)).total_seconds()))
+        raise ApiError(503, "source_paused",
+                       f"Esta fuente ha fallado {FAILURES_TO_PAUSE} veces seguidas y está en pausa: se volverá a "
+                       f"probar dentro de {-(-wait // 60)} minutos. Mientras, se enseñan sus últimos datos buenos.",
+                       headers={"Retry-After": str(wait)})
     try:
         if not await redis.set(f"etl:{name}", "1", nx=True, ex=LOCK_SECONDS):
             raise ApiError(409, "already_running", "Esa actualización ya está en marcha.")
@@ -109,8 +136,8 @@ async def run(db, redis, name: str, trigger: str) -> dict:
 
 
 async def last_runs(db) -> dict[str, dict]:
-    """Por fuente: la ultima ejecucion, la ultima que salio bien y el ultimo error."""
-    out = {}
+    """Por fuente: la ultima ejecucion, la ultima que salio bien, el ultimo error y el circuit breaker."""
+    out, now = {}, datetime.now(UTC)
     for name in SOURCES:
         newest = [("started_at", -1)]
         last = await db.etl_runs.find_one({"source": name}, sort=newest)
@@ -118,12 +145,16 @@ async def last_runs(db) -> dict[str, dict]:
         bad = await db.etl_runs.find_one({"source": name, "status": "error"}, sort=newest)
         out[name] = {"status": last["status"] if last else "never", "last_run": last and last["started_at"],
                      "last_success": good and good["started_at"],
-                     "last_error": bad and {"at": bad["started_at"], "message": bad["error"]}}
+                     "last_error": bad and {"at": bad["started_at"], "message": bad["error"]},
+                     **await circuit(db, name, now)}
     return out
 
 
 def wait_seconds(state: dict, now: datetime, minutes: int | None = None) -> float:
-    """Cuanto falta para la proxima: su periodo despues de una buena, 5 minutos despues de un fallo."""
+    """Cuanto falta para la proxima: su periodo despues de una buena, 5 minutos despues de un fallo,
+    o lo que quede de pausa si ha fallado 3 veces seguidas (circuit breaker)."""
+    if state.get("paused_until"):
+        return max(0.0, (state["paused_until"] - now).total_seconds())
     if not state["last_run"]:
         return 0
     every = (minutes or get_settings().etl_minutes) if state["status"] == "ok" else RETRY_MINUTES

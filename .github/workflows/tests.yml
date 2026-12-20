@@ -1,0 +1,38 @@
+# Integracion continua: en cada push y pull request, los tests de la API y que la web compile.
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  api:
+    name: Tests de la API (MongoDB de 3 nodos y Redis reales)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GRAFANA_PASSWORD: solo-para-ci  # docker-compose.yml la exige; los tests no usan Grafana
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests
+        run: docker compose --profile tests run --rm --build tests
+      - name: Apagar
+        if: always()
+        run: docker compose --profile tests down -v
+
+  web:
+    name: La web compila
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build

@@ -298,6 +298,7 @@ const NODE = {
   secondary: ['green', 'Copia: puede sustituir al principal'],
   down: ['red', 'Caído'],
 }
+const clock = (iso) => new Date(iso).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })
 const SOURCE_STATE = { ok: ['green', 'Bien'], running: ['yellow', 'Actualizando'], error: ['red', 'La última vez falló'], never: ['yellow', 'Todavía no se ha actualizado'] }
 const OFFLINE = { offline: true, status: 'down', database: { nodes: [] }, cache: { status: 'down' } }
 
@@ -335,11 +336,13 @@ function Health() {
       </section>
       <section>
         <h2>Fuentes externas</h2>
-        <p className="prose">Si una falla, la web sigue enseñando sus últimos datos buenos y dice de cuándo son.</p>
+        <p className="prose">Si una falla, la web sigue enseñando sus últimos datos buenos y dice de cuándo son. Tras 3 fallos seguidos se deja de llamarla 30 minutos; luego se prueba una vez.</p>
         <div className="scroll"><table>
           <thead><tr><th>Fuente</th><th>Estado</th><th>Última vez bien</th><th>Último error</th></tr></thead>
           <tbody>{Object.entries(health.sources ?? {}).map(([name, s]) => {
-            const [sourceColor, label] = SOURCE_STATE[s.status] ?? ['yellow', s.status]
+            const [sourceColor, label] = s.circuit === 'open' ? ['red', `En pausa hasta las ${clock(s.paused_until)}: ha fallado 3 veces seguidas`]
+              : s.circuit === 'half_open' ? ['yellow', 'La siguiente llamada es de prueba']
+                : SOURCE_STATE[s.status] ?? ['yellow', s.status]
             return (
               <tr key={name}>
                 <td>{FEEDS[name]?.[0] ?? name}</td>

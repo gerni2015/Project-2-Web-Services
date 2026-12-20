@@ -65,7 +65,7 @@ def register_handlers(app: FastAPI) -> None:
 
 _TEXTS = {400: "Datos no válidos", 401: "Falta el token, ha caducado o no es válido",
           403: "Sin permiso", 404: "No existe", 409: "Conflicto", 429: "Demasiadas peticiones",
-          502: "La fuente externa falla"}
+          502: "La fuente externa falla", 503: "No disponible ahora (base de datos caída o fuente en pausa)"}
 
 
 def errors(*codes: int) -> dict:

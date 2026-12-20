@@ -142,3 +142,44 @@ def test_scheduler_waits_an_hour_or_five_minutes_after_a_failure():
     assert etl.wait_seconds({"status": "ok", "last_run": now}, now) == 3600
     assert etl.wait_seconds({"status": "error", "last_run": now}, now) == 300
     assert etl.wait_seconds({"status": "ok", "last_run": now - timedelta(hours=2)}, now) == 0
+
+
+def fail_three_times(api, admin, meteo):
+    meteo[1].extend([httpx.Response(404)] * 3)  # un 404 no se reintenta: una llamada por ejecucion
+    for _ in range(3):
+        assert run_etl(api, admin, "meteo")["status"] == "error"
+    assert len(meteo[0]) == 3
+
+
+def test_after_three_failures_the_source_is_paused(api, mongo, admin, meteo):
+    fail_three_times(api, admin, meteo)
+    r = api.post("/etl/meteo/run", headers=bearer(admin))
+    assert r.status_code == 503 and r.json()["error"]["code"] == "source_paused"
+    assert 0 < int(r.headers["Retry-After"]) <= 30 * 60
+    assert len(meteo[0]) == 3  # no se la ha llamado
+    health = api.get("/health").json()["sources"]["meteo"]
+    assert health["circuit"] == "open" and health["paused_until"]
+
+
+def test_after_the_pause_one_trial_call_closes_it_if_it_works(api, mongo, admin, meteo):
+    fail_three_times(api, admin, meteo)
+    # pasan 31 minutos
+    for run in mongo.etl_runs.find():
+        mongo.etl_runs.update_one({"_id": run["_id"]}, {"$set": {"started_at": run["started_at"] - timedelta(minutes=31)}})
+    assert api.get("/health").json()["sources"]["meteo"]["circuit"] == "half_open"
+    assert run_etl(api, admin, "meteo")["status"] == "ok" and len(meteo[0]) == 4
+    health = api.get("/health").json()["sources"]["meteo"]
+    assert health["circuit"] == "closed" and health["paused_until"] is None
+
+
+def test_one_success_in_between_keeps_it_closed(api, admin, meteo):
+    meteo[1].extend([httpx.Response(404), httpx.Response(404), httpx.Response(200, json=answer()), httpx.Response(404)])
+    assert [run_etl(api, admin, "meteo")["status"] for _ in range(4)] == ["error", "error", "ok", "error"]
+    assert api.post("/etl/meteo/run", headers=bearer(admin)).status_code == 202
+
+
+def test_the_scheduler_waits_out_the_pause():
+    now = datetime.now(UTC)
+    paused = {"status": "error", "last_run": now, "paused_until": now + timedelta(minutes=30)}
+    assert etl.wait_seconds(paused, now) == 1800
+    assert etl.wait_seconds({**paused, "paused_until": None}, now) == 300

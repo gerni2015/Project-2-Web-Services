@@ -61,7 +61,7 @@ backend/app/    FastAPI
   external.py   llamadas a APIs externas: tiempo límite, reintento (red, 5xx y 429) y certificado
   demo.py       datos de ejemplo
   db.py         conexión, índices y formato de cada colección
-backend/tests/  105 tests contra MongoDB y Redis reales
+backend/tests/  109 tests contra MongoDB y Redis reales
 observability/  Alloy, Loki y Grafana
 loadtest/       Locust
 ```
@@ -122,7 +122,13 @@ proceso se para a medias, la ejecución se cierra como interrumpida al lanzar la
 demasiadas peticiones) se reintentan una vez, tras esperar; los demás 4xx no, porque darían lo mismo. Si una
 fuente falla, se conservan sus últimos datos buenos.
 
-`GET /health` dice, por fuente, el estado, cuándo salió bien por última vez y el último error. En la web:
+**Circuit breaker** (`circuit` en `etl/comun.py`): tras 3 fallos seguidos, la fuente se deja en pausa 30 minutos.
+Ni el programador ni el botón la llaman (el botón da 503 con `Retry-After`) y la web enseña sus últimos datos
+buenos. Pasada la pausa se permite una sola llamada de prueba: si sale bien, todo sigue normal; si falla, otra
+pausa. El estado sale del historial de ejecuciones, así que vale igual para la API y para el servicio `etl`.
+
+`GET /health` dice, por fuente, el estado, cuándo salió bien por última vez, el último error y si está en pausa
+(`circuit`: `closed`, `open` o `half_open`, y `paused_until`). En la web:
 Administración, Fuentes (lanzar y ver el historial) y Estado (la salud de cada fuente).
 
 ## El tiempo: Open-Meteo
@@ -258,6 +264,9 @@ docker compose run --rm --build tests
 ```
 
 Usan una base de datos aparte (`pyrenees_test`).
+
+**Integración continua:** en cada push y pull request, GitHub Actions (`.github/workflows/tests.yml`) pasa estos
+tests con el mismo comando, con MongoDB de 3 nodos y Redis reales, y comprueba que la web compila.
 
 ## Prueba de carga
 
