@@ -1,0 +1,40 @@
+// Recoge los logs de los contenedores de este proyecto y los envia a Loki.
+discovery.docker "app" {
+  host = "unix:///var/run/docker.sock"
+  filter {
+    name   = "label"
+    values = ["com.docker.compose.project=pyrenees-snow"]
+  }
+}
+
+discovery.relabel "app" {
+  targets = discovery.docker.app.targets
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+}
+
+loki.source.docker "app" {
+  host       = "unix:///var/run/docker.sock"
+  targets    = discovery.relabel.app.output
+  forward_to = [loki.process.app.receiver]
+}
+
+// El nivel (info, error...) se convierte en etiqueta. El request_id no:
+// tiene demasiados valores distintos y se busca con "| json".
+loki.process "app" {
+  stage.json {
+    expressions = { level = "level" }
+  }
+  stage.labels {
+    values = { level = "" }
+  }
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

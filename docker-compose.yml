@@ -1,0 +1,140 @@
+name: pyrenees-snow
+
+x-mongo: &mongo
+  image: mongo:8.0
+  command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--wiredTigerCacheSizeGB", "0.25"]
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+    interval: 10s
+    timeout: 10s
+    retries: 10
+    start_period: 20s
+
+services:
+  # --- Base de datos distribuida: 3 copias. No se publica ningun puerto fuera. ---
+  mongo1:
+    <<: *mongo
+    volumes: ["mongo1:/data/db"]
+  mongo2:
+    <<: *mongo
+    volumes: ["mongo2:/data/db"]
+  mongo3:
+    <<: *mongo
+    volumes: ["mongo3:/data/db"]
+
+  # Se ejecuta una vez y une los 3 nodos en un replica set.
+  mongo-init:
+    image: mongo:8.0
+    depends_on:
+      mongo1: { condition: service_healthy }
+      mongo2: { condition: service_healthy }
+      mongo3: { condition: service_healthy }
+    volumes: ["./backend/mongo-init.js:/init.js:ro"]
+    entrypoint: ["mongosh", "--quiet", "--host", "mongo1", "--file", "/init.js"]
+    restart: "no"
+
+  redis:
+    image: redis:8-alpine
+    command: ["redis-server", "--save", "", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+    restart: unless-stopped
+
+  api:
+    build: ./backend
+    env_file: .env
+    environment: &api-env
+      MONGO_URL: mongodb://mongo1:27017,mongo2:27017,mongo3:27017/?replicaSet=rs0
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      mongo-init: { condition: service_completed_successfully }
+      redis: { condition: service_started }
+    volumes: ["./backend/certs:/certs:ro"]  # certificado del antivirus, si hace falta: ver README
+    ports: ["127.0.0.1:8000:8000"]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/health', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  # Trae los datos de las fuentes externas cada hora (python -m app.etl).
+  etl:
+    build: ./backend
+    command: ["python", "-m", "app.etl"]
+    env_file: .env
+    environment: *api-env
+    depends_on:
+      api: { condition: service_healthy }
+    volumes: ["./backend/certs:/certs:ro"]
+    restart: unless-stopped
+
+  web:
+    build: ./frontend
+    depends_on:
+      api: { condition: service_healthy }
+    ports: ["127.0.0.1:3000:80"]
+    restart: unless-stopped
+
+  # --- Logs: Alloy los recoge, Loki los guarda, Grafana los ensena. ---
+  loki:
+    image: grafana/loki:3.5.0
+    command: ["-config.file=/etc/loki/config.yml"]
+    volumes:
+      - ./observability/loki.yml:/etc/loki/config.yml:ro
+      - loki:/loki
+    restart: unless-stopped
+
+  alloy:
+    image: grafana/alloy:v1.9.0
+    command: ["run", "--storage.path=/var/lib/alloy", "/etc/alloy/config.alloy"]
+    volumes:
+      - ./observability/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on: [loki]
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:12.0.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?Falta GRAFANA_PASSWORD en .env}
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana:/var/lib/grafana
+    depends_on: [loki]
+    ports: ["127.0.0.1:3001:3000"]
+    restart: unless-stopped
+
+  # --- Solo bajo demanda ---
+  tests:
+    profiles: ["tests"]
+    build: ./backend
+    environment:
+      <<: *api-env
+      MONGO_DB: pyrenees_test
+      REDIS_URL: redis://redis:6379/1
+      JWT_SECRET: solo-para-los-tests-nunca-en-produccion
+      ADMIN_EMAIL: admin@example.com
+      ADMIN_PASSWORD: admin-de-los-tests
+      LOAD_DEMO_DATA: "false"
+      ROUTING_URL: ""  # los tests no salen a internet
+    depends_on:
+      mongo-init: { condition: service_completed_successfully }
+      redis: { condition: service_started }
+    command: ["python", "-m", "pytest", "-q"]
+
+  locust:
+    profiles: ["load"]
+    image: locustio/locust:2.37.0
+    volumes: ["./loadtest:/mnt/locust"]
+    working_dir: /mnt/locust
+    entrypoint: ["locust", "-f", "locustfile.py", "--host", "http://api:8000", "--headless"]
+
+volumes:
+  mongo1:
+  mongo2:
+  mongo3:
+  loki:
+  grafana:
