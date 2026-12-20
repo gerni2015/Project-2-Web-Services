@@ -47,14 +47,20 @@ backend/app/    FastAPI
   route.py      elección de la parada para repostar (fórmulas)
   routing.py    rutas por carretera, con OSRM; las de las ciudades, guardadas en routes.json
   trips.py      carburantes, ruta y planificador (consultas)
+  traffic.py    avisos de tráfico: en los accesos, en la ruta y cruzados con la nieve (consultas)
   security.py   claves (argon2), JWT y permisos
   cache.py      Redis: caché y límite de peticiones
   usage.py      request_id, log de cada petición y estadísticas de uso
-  etl.py        trae los datos de las fuentes y los guarda (de momento, el tiempo)
+  etl/          trae los datos de las fuentes y los guarda, un archivo por fuente:
+    comun.py    guardar, ejecutar, apuntar el resultado y programar (lo comparten todas)
+    meteo.py    Open-Meteo: el tiempo, cada hora
+    trafico.py  formato común de una incidencia de tráfico e histórico
+    dgt.py      DGT: tráfico de Aragón, cada 15 minutos
+    sct.py      Servei Català de Trànsit: tráfico de Cataluña, cada 15 minutos
   external.py   llamadas a APIs externas: tiempo límite, reintento y certificado
   demo.py       datos de ejemplo
   db.py         conexión, índices y formato de cada colección
-backend/tests/  71 tests contra MongoDB y Redis reales
+backend/tests/  84 tests contra MongoDB y Redis reales
 observability/  Alloy, Loki y Grafana
 loadtest/       Locust
 ```
@@ -119,6 +125,43 @@ También está en la web, en Administración, Fuentes. `/health` dice cuándo se
 altura entre la base y la cima. El espesor puede no coincidir con el parte, y no cuenta la nieve artificial.
 Open-Meteo es gratis para uso no comercial y hay que citarlo; la web lo hace.
 
+## El tráfico: DGT y Servei Català de Trànsit
+
+Datos reales, sin clave, cada 15 minutos. Son **dos ETL**, porque el tráfico de Cataluña no lo lleva la DGT:
+
+| Fuente | Formato | Qué se guarda |
+|---|---|---|
+| DGT | DATEX II, XML de unos 4 MB | Incidencias de Aragón y las pocas de Cataluña que da |
+| SCT | GML, XML de unos 140 KB | Incidencias de Cataluña |
+
+1. **Extraer:** descarga el XML entero de cada una.
+2. **Transformar:** las dos pasan al mismo formato (`backend/app/etl/trafico.py`): carretera, km, tipo (corte,
+   nieve, accidente, retención, obras u otros), gravedad de 1 a 5, punto y estaciones a menos de 40 km. La DGT da
+   varias filas por incidencia (una nevada trae cadenas, prohibido camiones y velocidad limitada): se juntan en una.
+3. **Cargar:** crea o actualiza por fuente y número de incidencia. **Histórico:** las que ya no salen se marcan como
+   acabadas (`active: false`, `ended_at`), no se borran; se borran solas a los 90 días. Si la descarga falla, no se
+   cierra ninguna.
+
+Dónde se ve:
+
+- **Estación, Cómo llegar:** las incidencias a menos de 40 km del acceso. Arriba, cortes y nieve; el resto, plegado.
+- **Mi ruta:** las que hay a menos de 1 km del camino, con el km de la ruta en que te las encuentras. La ruta no se
+  desvía: solo avisa. Sin ruta real (OSRM caído) no se puede revisar el camino, y lo dice.
+- **Mapa:** la casilla «Ver tráfico». **Hoy:** en cada favorita, si hay cortes o nieve en sus accesos.
+- Si la DGT y el SCT dan la misma incidencia, o la DGT la da en los dos sentidos (N-330a y N-330b), sale una vez.
+
+| Endpoint | Qué hace |
+|---|---|
+| `GET /analytics/resorts/{id}/access` | Avisos en los accesos de una estación |
+| `GET /analytics/traffic` | Todas las activas, para el mapa (`important=true`: solo cortes y nieve) |
+| `GET /analytics/snow-vs-traffic` | Por día, nieve caída e incidencias de nieve o corte: cruza meteo y tráfico |
+| `POST /analytics/route` | La ruta trae `traffic`, los avisos del camino |
+| `POST /etl/dgt/run`, `POST /etl/sct/run` | Actualizar ahora (administradores); también `results` y `history` |
+
+**Límites.** Solo Aragón y Cataluña: dentro de Andorra no hay datos abiertos, y saliendo de otra comunidad el
+primer tramo no tiene avisos. Es el estado de ahora, no el de cuando llegues. Las incidencias de la DGT pueden durar
+meses (obras, desprendimientos): la web dice desde cuándo. El SCT da los textos en catalán y se dejan así.
+
 ## Falta: las demás fuentes de datos
 
 La web solo enseña **datos reales**. De pistas, gente y carburantes todavía no hay, así que esas partes no salen;
@@ -135,13 +178,15 @@ Para quitarlos, vuelve a `false`, ejecuta `docker compose up -d` y luego:
 docker compose exec api python -m app.demo --clear
 ```
 
-Para conectar otra fuente, en `backend/app/etl.py`:
+Para conectar otra fuente:
 
-1. Escribe su `extract` y su `transform`, que devuelve documentos con los campos de `backend/app/db.py`.
-2. Añádela a `SOURCES` con su colección y los campos que identifican cada documento.
+1. Crea `backend/app/etl/<fuente>.py` con su `extract` y su `transform`, que devuelve documentos con los campos de
+   `backend/app/db.py`, y un `SOURCE` con su colección, los campos que identifican cada documento y cada cuántos
+   minutos se actualiza.
+2. Añádela a `SOURCES` en `backend/app/etl/__init__.py`.
 
 Los endpoints, la actualización automática, el historial y el borrado de sus datos de ejemplo ya funcionan para
-cualquier fuente de esa lista. En la web, la pestaña Fuentes solo enseña el tiempo: hay que añadir la nueva.
+cualquier fuente de esa lista. En la web, añádela a la pestaña Fuentes (`FEEDS` en `Admin.jsx`).
 
 ## Ejemplos de la API
 
@@ -194,6 +239,13 @@ docker compose --profile load run --rm locust -u 50 -r 10 -t 60s --only-summary
 Para medir sin caché, pon `CACHE_ENABLED=false` en `.env`, ejecuta `docker compose up -d api` y repite.
 
 ## Escenario de fallo para la demo
+
+**Se cae una fuente.** Con la DGT inaccesible, su ETL falla y lo apunta; la web sigue enseñando las últimas
+incidencias, con su hora, y en Administración, Fuentes y Estado sale en rojo. Para probarlo, pon
+`DGT_URL=https://nap.dgt.es/no-existe.xml` en `.env`, ejecuta `docker compose up -d etl api` y pulsa
+«Actualizar ahora» en la DGT. Para volver, quita esa línea y repite el comando.
+
+**Se cae un nodo de MongoDB.**
 
 Abre Administración > Estado y apaga el nodo principal:
 
