@@ -10,6 +10,9 @@ weather_daily   resort_id, date, kind (observed|forecast), snowfall_cm,
 crowds          resort_id, date, level (1 baja, 2 media, 3 alta), updated_at
 fuel_prices     station_id, date, brand, town, region (aragon|catalunya|None),
                 location (GeoJSON), diesel, gas95, gas98 (None = no lo vende), updated_at
+traffic_incidents  source (dgt|sct), incident_id, road, km, place, type, description, severity (1-5),
+                location (GeoJSON), resorts [{id, km}], started_at, seen_at, active, ended_at
+                (ver etl/trafico.py)
 etl_runs        source, trigger (scheduled|manual), started_at, duration_ms, status (ok|error),
                 saved, error
 
@@ -52,6 +55,12 @@ async def create_indexes(db: AsyncDatabase) -> None:
     await db.fuel_prices.create_index([("station_id", ASCENDING), ("date", DESCENDING)], unique=True)
     await db.fuel_prices.create_index([("location", "2dsphere")])
     await db.fuel_prices.create_index([("date", DESCENDING)])
+
+    # Trafico: una por incidencia y fuente. Las acabadas se borran solas a los 90 dias.
+    await db.traffic_incidents.create_index([("source", ASCENDING), ("incident_id", ASCENDING)], unique=True)
+    await db.traffic_incidents.create_index([("location", "2dsphere")])
+    await db.traffic_incidents.create_index([("resorts.id", ASCENDING), ("active", ASCENDING)])
+    await db.traffic_incidents.create_index("ended_at", expireAfterSeconds=90 * 24 * 3600)
 
     # Historial de los ETL: se borra solo a los 90 dias.
     await db.etl_runs.create_index("started_at", expireAfterSeconds=90 * 24 * 3600)

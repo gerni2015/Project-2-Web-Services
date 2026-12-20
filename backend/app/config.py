@@ -23,7 +23,10 @@ class Settings(BaseSettings):
     routing_url: str = "https://router.project-osrm.org"
 
     weather_url: str = "https://api.open-meteo.com/v1/forecast"
-    etl_minutes: int = Field(60, ge=15)  # cada cuanto se actualizan las fuentes
+    etl_minutes: int = Field(60, ge=15)  # cada cuanto se actualiza el tiempo
+    # Trafico (cada 15 minutos): la DGT para Aragon y el Servei Catala de Transit para Cataluna.
+    dgt_url: str = "https://nap.dgt.es/datex2/v3/dgt/SituationPublication/datex2_v37.xml"
+    sct_url: str = "https://www.gencat.cat/transit/opendata/incidenciesGML.xml"
 
     load_demo_data: bool = False
     cache_enabled: bool = True

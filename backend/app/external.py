@@ -20,16 +20,26 @@ def _tls() -> ssl.SSLContext:
     return context
 
 
-async def get_json(url: str, params: dict, timeout: float):
+async def _get(url: str, params: dict | None, timeout: float) -> httpx.Response:
     """Reintenta los fallos pasajeros (red o 5xx); los demas los deja salir."""
     async with httpx.AsyncClient(timeout=timeout, verify=_tls(), headers={"User-Agent": "ski-demo/1.0"}) as http:
         for attempt in range(TRIES):
             try:
                 response = await http.get(url, params=params)
                 response.raise_for_status()
-                return response.json()
+                return response
             except httpx.HTTPError as exc:
                 passing = not isinstance(exc, httpx.HTTPStatusError) or exc.response.status_code >= 500
                 if attempt == TRIES - 1 or not passing:
                     raise
                 await asyncio.sleep(PAUSE * 2**attempt)
+    raise AssertionError("no se llega aqui")
+
+
+async def get_json(url: str, params: dict, timeout: float):
+    return (await _get(url, params, timeout)).json()
+
+
+async def get_bytes(url: str, timeout: float) -> bytes:
+    """Para las fuentes que dan XML (trafico): el texto tal cual, sin convertir."""
+    return (await _get(url, None, timeout)).content
