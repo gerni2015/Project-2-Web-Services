@@ -272,6 +272,23 @@ docker compose --profile load run --rm locust -u 50 -r 10 -t 60s --only-summary
 
 Para medir sin caché, pon `CACHE_ENABLED=false` en `.env`, ejecuta `docker compose up -d api` y repite.
 
+Para guardar los resultados, añade `--csv resultados/<nombre>`: quedan en `loadtest/resultados/`.
+
+**Resultados** (20 de diciembre de 2026, en un portátil con Docker Desktop, 60 s cada pasada, 0 % de errores en
+todas). Cada usuario consulta `overview`, `regions/compare` y `snow-vs-open-slopes` (3:2:1), con 0,3 a 0,7 s
+entre una petición y la siguiente. Latencias en ms, de todas las peticiones juntas:
+
+| Caché | Usuarios | Peticiones/s | Mediana | p95 | Errores |
+|---|---|---|---|---|---|
+| No | 10 | 19,7 | 11 | 17 | 0 % |
+| Sí | 10 | 20,2 | 4 | 6 | 0 % |
+| No | 50 | 94,5 | 12 | 31 | 0 % |
+| Sí | 50 | 97,0 | 3 | 9 | 0 % |
+
+El más lento sin caché es `/analytics/overview` (con 50 usuarios: mediana 15 ms, p95 29 ms), que cruza pistas,
+tiempo y gente de las 12 estaciones. Con la caché de Redis (60 s) baja a 3 y 5 ms. Las peticiones por segundo
+casi no cambian porque las marca el ritmo de los usuarios simulados, no la API: con estas cargas no se satura.
+
 ## Escenario de fallo para la demo
 
 **Se cae una fuente.** Con la DGT inaccesible, su ETL falla y lo apunta; la web sigue enseñando las últimas
