@@ -11,11 +11,11 @@ convierte en documentos como los de `db.py`. Lo comun (guardar, ejecutar, progra
 El servicio `etl` de Docker ejecuta `python -m app.etl`, que las va actualizando.
 """
 from . import dgt, meteo, pistas, sct
-from .comun import SOURCES, Source, last_runs, load, run, schedule, wait_seconds
+from .comun import SOURCES, Source, execute, last_runs, load, run, schedule, start, wait_seconds
 from .meteo import WEATHER, extract_weather, transform_weather
 from .pistas import extract_slopes, transform_slopes
 
 SOURCES.update({"meteo": meteo.SOURCE, "pistas": pistas.SOURCE, "dgt": dgt.SOURCE, "sct": sct.SOURCE})
 
-__all__ = ["SOURCES", "WEATHER", "Source", "extract_slopes", "extract_weather", "last_runs", "load", "run",
-           "schedule", "transform_slopes", "transform_weather", "wait_seconds"]
+__all__ = ["SOURCES", "WEATHER", "Source", "execute", "extract_slopes", "extract_weather", "last_runs", "load",
+           "run", "schedule", "start", "transform_slopes", "transform_weather", "wait_seconds"]

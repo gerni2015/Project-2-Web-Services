@@ -24,6 +24,7 @@ from ..errors import ApiError
 from ..logs import event, setup_logging
 
 RETRY_MINUTES = 5
+LOCK_SECONDS = 120  # lo que puede durar, como mucho, una ejecucion (la DGT: 2 intentos de 40 s)
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,7 @@ class Source:
     minutes: int | None = None  # cada cuanto se actualiza; sin poner, ETL_MINUTES
     order: tuple = (("date", -1), ("_id", 1))  # orden de /etl/{source}/results
     after_load: Callable[..., Awaitable] | None = None  # (db, nombre, ahora): p. ej. cerrar lo que ya no esta
+    count: Callable[..., int] = len  # cuantos registros ha traido la fuente, antes de filtrar
 
 
 SOURCES: dict[str, Source] = {}  # se rellena en __init__.py
@@ -51,49 +53,72 @@ async def load(db, name: str, docs: list[dict], now: datetime) -> None:
         await source.after_load(db, name, now)
 
 
-async def run(db, redis, name: str, trigger: str) -> dict:
-    """Ejecuta un ETL y apunta el resultado en `etl_runs`. Si falla, quedan los datos anteriores."""
-    lock = f"etl:{name}"
+async def start(db, redis, name: str, trigger: str) -> dict:
+    """Reserva la fuente y apunta la ejecucion en `etl_runs` como "running". Da 409 si ya esta en marcha."""
     try:
-        if not await redis.set(lock, "1", nx=True, ex=120):
+        if not await redis.set(f"etl:{name}", "1", nx=True, ex=LOCK_SECONDS):
             raise ApiError(409, "already_running", "Esa actualización ya está en marcha.")
     except RedisError:
         pass  # sin Redis no hay bloqueo, pero repetirlo no duplica nada
-    source, started, clock = SOURCES[name], datetime.now(UTC), time.perf_counter()
-    result = {"source": name, "trigger": trigger, "started_at": started, "status": "ok", "saved": 0, "error": None}
+    now = datetime.now(UTC)
+    # Si el proceso se paro a medias (un reinicio), la ejecucion se quedo "running": se cierra.
+    await db.etl_runs.update_many(
+        {"source": name, "status": "running", "started_at": {"$lt": now - timedelta(seconds=LOCK_SECONDS)}},
+        {"$set": {"status": "error", "error": "Ejecución interrumpida: el proceso se paró antes de acabar."}})
+    run = {"source": name, "trigger": trigger, "started_at": now, "finished_at": None, "status": "running",
+           "fetched": None, "saved": 0, "duration_ms": None, "error": None}
+    run["_id"] = (await db.etl_runs.insert_one(dict(run))).inserted_id
+    return run
+
+
+async def execute(db, redis, run: dict) -> dict:
+    """Trae, convierte y guarda; luego apunta el final. Si falla, quedan los datos anteriores."""
+    name, clock = run["source"], time.perf_counter()
+    source, result = SOURCES[name], {"status": "ok"}
     try:
-        docs = source.transform(await source.extract(), today(), started)
+        raw = await source.extract()
+        result["fetched"] = source.count(raw)
+        docs = source.transform(raw, today(), run["started_at"])
         if not docs:
             raise ValueError("la fuente no ha devuelto ningún dato")
-        await load(db, name, docs, started)
+        await load(db, name, docs, run["started_at"])
         result["saved"] = len(docs)
     except (httpx.HTTPError, ssl.SSLError, ParseError, KeyError, IndexError, TypeError, ValueError) as exc:
         result |= {"status": "error", "error": f"{type(exc).__name__}: {exc}"[:300]}
     finally:
         try:
-            await redis.delete(lock)
+            await redis.delete(f"etl:{name}")
         except RedisError:
             pass
-    result["duration_ms"] = round((time.perf_counter() - clock) * 1000)
-    await db.etl_runs.insert_one(dict(result))
-    if result["status"] == "ok":
+    result |= {"finished_at": datetime.now(UTC), "duration_ms": round((time.perf_counter() - clock) * 1000)}
+    await db.etl_runs.update_one({"_id": run["_id"]}, {"$set": result})
+    run = run | result
+    if run["status"] == "ok":
         try:
             await clear_cache(redis)
         except RedisError:
             pass
-    event("etl_finished", 20 if result["status"] == "ok" else 40,
-          **{k: result[k] for k in ("source", "trigger", "status", "saved", "duration_ms", "error")})
-    return result
+    event("etl_finished", 20 if run["status"] == "ok" else 40,
+          **{k: run[k] for k in ("source", "trigger", "status", "fetched", "saved", "duration_ms", "error")})
+    return run
+
+
+async def run(db, redis, name: str, trigger: str) -> dict:
+    """Ejecuta un ETL de principio a fin (el programador). La API usa start y execute por separado."""
+    return await execute(db, redis, await start(db, redis, name, trigger))
 
 
 async def last_runs(db) -> dict[str, dict]:
-    """Por fuente: la ultima ejecucion y la ultima que salio bien."""
+    """Por fuente: la ultima ejecucion, la ultima que salio bien y el ultimo error."""
     out = {}
     for name in SOURCES:
-        last = await db.etl_runs.find_one({"source": name}, sort=[("started_at", -1)])
-        good = await db.etl_runs.find_one({"source": name, "status": "ok"}, sort=[("started_at", -1)])
+        newest = [("started_at", -1)]
+        last = await db.etl_runs.find_one({"source": name}, sort=newest)
+        good = await db.etl_runs.find_one({"source": name, "status": "ok"}, sort=newest)
+        bad = await db.etl_runs.find_one({"source": name, "status": "error"}, sort=newest)
         out[name] = {"status": last["status"] if last else "never", "last_run": last and last["started_at"],
-                     "last_success": good and good["started_at"]}
+                     "last_success": good and good["started_at"],
+                     "last_error": bad and {"at": bad["started_at"], "message": bad["error"]}}
     return out
 
 

@@ -48,10 +48,15 @@ def test_retries_once_and_then_falls_back(api, osrm, capfd):
     assert "0.6543" not in "".join(capfd.readouterr())
 
 
-@pytest.mark.parametrize("reply", [httpx.Response(200, json={"routes": []}), httpx.Response(200, text="<html>"), httpx.Response(429)])
+@pytest.mark.parametrize("reply", [httpx.Response(200, json={"routes": []}), httpx.Response(200, text="<html>"), httpx.Response(400)])
 def test_strange_answers_do_not_break_the_page(api, osrm, reply):
     osrm[1].append(reply)
     assert api.post("/analytics/route", json=BODY).json()["route"]["estimated"] is True and len(osrm[0]) == 1
+
+
+def test_too_many_requests_is_retried_once(api, osrm):
+    osrm[1].append(httpx.Response(429))
+    assert api.post("/analytics/route", json=BODY).json()["route"]["estimated"] is False and len(osrm[0]) == 2
 
 
 def test_line_goes_through_the_stop(api, osrm):

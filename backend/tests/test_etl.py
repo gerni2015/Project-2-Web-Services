@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
-from conftest import bearer
+from conftest import bearer, run_etl
 
 from app import etl, external
 from app.analytics import today
@@ -41,8 +41,8 @@ def test_replaces_the_examples_and_reaches_the_web(api, mongo, admin, meteo):
         {"resort_id": "cerler", "date": d, "kind": "forecast", "snow_depth_cm": 999, "demo": True}
         for d in (today().isoformat(), "2026-01-01")])
     assert api.get("/analytics/resorts/cerler/conditions").json()["weather"]["snow_depth_cm"] == 999
-    run = api.post("/etl/meteo/run", headers=bearer(admin)).json()
-    assert (run["status"], run["saved"], run["trigger"]) == ("ok", 36, "manual")
+    run = run_etl(api, admin, "meteo")
+    assert (run["status"], run["fetched"], run["saved"], run["trigger"]) == ("ok", 36, 36, "manual")
     now = api.get("/analytics/resorts/cerler/conditions").json()  # la cache se ha vaciado
     assert now["weather"] == {"snow_depth_cm": 58, "snowfall_cm": 5.1, "temp_min_c": -5, "temp_max_c": 1, "wind_max_kmh": 20}
     assert mongo.weather_daily.count_documents({"demo": {"$exists": True}}) == 0
@@ -51,7 +51,7 @@ def test_replaces_the_examples_and_reaches_the_web(api, mongo, admin, meteo):
 
 def test_running_twice_does_not_duplicate(api, mongo, admin, meteo):
     for _ in range(2):
-        assert api.post("/etl/meteo/run", headers=bearer(admin)).status_code == 200
+        assert run_etl(api, admin, "meteo")["status"] == "ok"
     assert mongo.weather_daily.count_documents({}) == 36
     assert len(meteo[0]) == 2 and len(meteo[0][0]["latitude"].split(",")) == 12  # una peticion para todas
     assert api.get("/etl/meteo/history", headers=bearer(admin)).json()["total"] == 2
@@ -65,24 +65,60 @@ def test_past_days_are_observed_and_odd_values_are_empty():
 
 
 @pytest.mark.parametrize("bad", [
-    [httpx.ConnectError("sin red"), httpx.ConnectError("sin red")], [httpx.Response(429)],
+    [httpx.ConnectError("sin red"), httpx.ConnectError("sin red")], [httpx.Response(429), httpx.Response(429)],
+    [httpx.Response(404)],
     [httpx.Response(200, text="<html>")], [httpx.Response(200, json=answer()[:3])],
     [httpx.Response(200, json=[{"daily": {}}] * 12)]])
 def test_a_failure_keeps_the_previous_data(api, mongo, admin, meteo, bad):
-    api.post("/etl/meteo/run", headers=bearer(admin))
+    run_etl(api, admin, "meteo")
     meteo[1].extend(bad)
-    r = api.post("/etl/meteo/run", headers=bearer(admin))
-    assert r.status_code == 502 and r.json()["error"]["code"] == "source_unavailable"
+    last = run_etl(api, admin, "meteo")
+    assert last["status"] == "error" and last["error"] and last["saved"] == 0 and last["finished_at"]
     assert mongo.weather_daily.count_documents({}) == 36
-    last = api.get("/etl/meteo/history", headers=bearer(admin)).json()["items"][0]
-    assert last["status"] == "error" and last["error"]
     health = api.get("/health").json()["sources"]["meteo"]
     assert health["status"] == "error" and health["last_success"]
+    assert health["last_error"] == {"at": last["started_at"], "message": last["error"]}
 
 
-def test_retries_a_passing_failure(api, admin, meteo):
-    meteo[1].append(httpx.Response(503))
-    assert api.post("/etl/meteo/run", headers=bearer(admin)).status_code == 200 and len(meteo[0]) == 2
+@pytest.mark.parametrize("status", [503, 429])
+def test_retries_a_passing_failure(api, admin, meteo, status):
+    meteo[1].append(httpx.Response(status))
+    assert run_etl(api, admin, "meteo")["status"] == "ok" and len(meteo[0]) == 2
+
+
+def test_a_client_error_is_not_retried(api, admin, meteo):
+    meteo[1].append(httpx.Response(404))
+    assert run_etl(api, admin, "meteo")["status"] == "error" and len(meteo[0]) == 1
+
+
+def test_run_answers_202_at_once_with_the_run_id(api, mongo, admin, meteo):
+    r = api.post("/etl/meteo/run", headers=bearer(admin))
+    assert r.status_code == 202
+    body = r.json()
+    assert body["status"] == "running" and body["source"] == "meteo" and body["run_id"]
+    run = api.get("/etl/meteo/history", headers=bearer(admin)).json()["items"][0]
+    assert run["_id"] == body["run_id"] and run["status"] == "ok"
+    assert run["finished_at"] >= run["started_at"] and run["duration_ms"] >= 0
+
+
+def test_results_bring_the_last_run_and_the_data(api, admin, meteo):
+    assert api.get("/etl/meteo/results", headers=bearer(admin)).json()["last_run"] is None
+    run = run_etl(api, admin, "meteo")
+    results = api.get("/etl/meteo/results", headers=bearer(admin)).json()
+    assert results["last_run"]["_id"] == run["_id"] and results["total"] == 36
+
+
+def test_health_has_no_error_until_one_happens(api, admin, meteo):
+    run_etl(api, admin, "meteo")
+    assert api.get("/health").json()["sources"]["meteo"]["last_error"] is None
+
+
+def test_a_run_left_running_is_closed_as_interrupted(api, mongo, admin, meteo):
+    old = datetime.now(UTC) - timedelta(hours=1)
+    mongo.etl_runs.insert_one({"source": "meteo", "trigger": "manual", "started_at": old, "status": "running"})
+    run_etl(api, admin, "meteo")
+    left = mongo.etl_runs.find_one({"started_at": old})
+    assert left["status"] == "error" and "interrumpida" in left["error"]
 
 
 def test_only_admins_and_known_sources(api, user, admin, meteo):

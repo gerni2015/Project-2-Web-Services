@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import httpx
 import pytest
-from conftest import bearer
+from conftest import bearer, run_etl
 
 from app import etl, external, traffic
 from app.analytics import today
@@ -82,7 +82,12 @@ def feeds(monkeypatch):
 
 def load_both(api, admin):
     for name in ("dgt", "sct"):
-        assert api.post(f"/etl/{name}/run", headers=bearer(admin)).json()["status"] == "ok"
+        assert run_etl(api, admin, name)["status"] == "ok"
+
+
+def test_runs_count_what_the_feeds_bring(api, admin, feeds):
+    assert run_etl(api, admin, "dgt")["fetched"] == 4  # 4 situaciones; Madrid no se guarda
+    assert run_etl(api, admin, "sct")["fetched"] == 3
 
 
 def test_dgt_joins_the_rows_of_a_situation_and_keeps_aragon_and_catalonia():
@@ -109,7 +114,7 @@ def test_sct_classifies_snow_closures_and_jams():
 def test_a_broken_feed_keeps_the_incidents(api, mongo, admin, feeds, bad):
     load_both(api, admin)
     feeds["dgt"] = bad
-    assert api.post("/etl/dgt/run", headers=bearer(admin)).status_code == 502
+    assert run_etl(api, admin, "dgt")["status"] == "error"
     # Si la DGT falla, sus incidencias no se dan por acabadas
     assert mongo.traffic_incidents.count_documents({"source": "dgt", "active": True}) == 3
     assert api.get("/health").json()["sources"]["dgt"]["status"] == "error"
@@ -117,7 +122,7 @@ def test_a_broken_feed_keeps_the_incidents(api, mongo, admin, feeds, bad):
 
 def test_what_disappears_is_closed_and_kept(api, mongo, admin, feeds):
     load_both(api, admin)
-    assert api.post("/etl/sct/run", headers=bearer(admin)).status_code == 200  # otra vez: no duplica
+    assert run_etl(api, admin, "sct")["status"] == "ok"  # otra vez: no duplica
     assert mongo.traffic_incidents.count_documents({"source": "sct"}) == 3
     feeds["sct"] = sct_xml(CLOSED, CITY)  # ya no hace falta poner cadenas
     api.post("/etl/sct/run", headers=bearer(admin))

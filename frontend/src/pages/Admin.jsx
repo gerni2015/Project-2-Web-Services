@@ -205,10 +205,22 @@ function Sources() {
   const [error, setError] = useState(null)
   const state = useApi(`/etl/${feed}/history?page=${page}&limit=10`)
   const pick = (value) => { setFeed(value); setPage(1); setError(null) }
+  // La API contesta al momento (202) y el ETL sigue solo: se mira cada 2 s hasta que acaba.
   const update = async () => {
     setBusy(true)
     setError(null)
-    await api(`/etl/${feed}/run`, { method: 'POST' }).catch(setError)
+    try {
+      const { run_id: id } = await api(`/etl/${feed}/run`, { method: 'POST' })
+      setPage(1)
+      state.reload()
+      for (let i = 0; i < 90; i += 1) {
+        await new Promise((done) => { setTimeout(done, 2000) })
+        const { last_run: last } = await api(`/etl/${feed}/results?limit=1`)
+        if (last?._id !== id || last.status !== 'running') break
+      }
+    } catch (failed) {
+      setError(failed)
+    }
     setBusy(false)
     state.reload()
   }
@@ -224,12 +236,13 @@ function Sources() {
       <Load state={state}>{(data) => (data.items.length === 0 ? <p className="notice">Todavía no se ha actualizado nunca.</p> : (
         <>
           <div className="scroll"><table>
-            <thead><tr><th>Cuándo</th><th>Cómo</th><th>Resultado</th><th className="r">Datos guardados</th><th className="r">Duración</th></tr></thead>
+            <thead><tr><th>Cuándo</th><th>Cómo</th><th>Resultado</th><th className="r">Datos traídos</th><th className="r">Guardados</th><th className="r">Duración</th></tr></thead>
             <tbody>{data.items.map((r) => (
               <tr key={r._id}>
                 <td>{moment(r.started_at)}</td><td>{r.trigger === 'manual' ? 'A mano' : 'Automática'}</td>
-                <td>{r.status === 'ok' ? 'Bien' : <>Ha fallado<div className="small muted">{r.error}</div></>}</td>
-                <td className="r">{num(r.saved)}</td><td className="r">{num(r.duration_ms)} ms</td>
+                <td>{{ ok: 'Bien', running: 'En marcha…' }[r.status] ?? <>Ha fallado<div className="small muted">{r.error}</div></>}</td>
+                <td className="r">{r.fetched == null ? '' : num(r.fetched)}</td><td className="r">{num(r.saved)}</td>
+                <td className="r">{r.duration_ms == null ? '' : `${num(r.duration_ms)} ms`}</td>
               </tr>
             ))}</tbody>
           </table></div>
@@ -285,6 +298,7 @@ const NODE = {
   secondary: ['green', 'Copia: puede sustituir al principal'],
   down: ['red', 'Caído'],
 }
+const SOURCE_STATE = { ok: ['green', 'Bien'], running: ['yellow', 'Actualizando'], error: ['red', 'La última vez falló'], never: ['yellow', 'Todavía no se ha actualizado'] }
 const OFFLINE = { offline: true, status: 'down', database: { nodes: [] }, cache: { status: 'down' } }
 
 function Health() {
@@ -318,6 +332,24 @@ function Health() {
             return <div key={n.name} className="node"><h3>{n.name.split(':')[0]}</h3><p className="light"><LightIcon color={nodeColor} />{label}</p></div>
           })}</div>
         )}
+      </section>
+      <section>
+        <h2>Fuentes externas</h2>
+        <p className="prose">Si una falla, la web sigue enseñando sus últimos datos buenos y dice de cuándo son.</p>
+        <div className="scroll"><table>
+          <thead><tr><th>Fuente</th><th>Estado</th><th>Última vez bien</th><th>Último error</th></tr></thead>
+          <tbody>{Object.entries(health.sources ?? {}).map(([name, s]) => {
+            const [sourceColor, label] = SOURCE_STATE[s.status] ?? ['yellow', s.status]
+            return (
+              <tr key={name}>
+                <td>{FEEDS[name]?.[0] ?? name}</td>
+                <td><span className="light"><LightIcon color={sourceColor} />{label}</span></td>
+                <td>{s.last_success ? moment(s.last_success) : 'Nunca'}</td>
+                <td>{s.last_error ? <>{moment(s.last_error.at)}<div className="small muted">{s.last_error.message}</div></> : 'Ninguno'}</td>
+              </tr>
+            )
+          })}</tbody>
+        </table></div>
       </section>
       <section>
         <h2>Caché</h2>

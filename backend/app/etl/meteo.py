@@ -51,4 +51,10 @@ def transform_weather(raw: list[dict], day0: date, now: datetime) -> list[dict]:
     return docs
 
 
-SOURCE = Source("weather_daily", ("resort_id", "date", "kind"), extract_weather, transform_weather)
+def count_days(raw: list[dict]) -> int:
+    """Lo que trae Open-Meteo: un dia de cada estacion es un registro."""
+    return sum(len(place["daily"]["time"]) for place in raw)
+
+
+SOURCE = Source("weather_daily", ("resort_id", "date", "kind"), extract_weather, transform_weather,
+                count=count_days)

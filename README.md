@@ -58,10 +58,10 @@ backend/app/    FastAPI
     trafico.py  formato común de una incidencia de tráfico e histórico
     dgt.py      DGT: tráfico de Aragón, cada 15 minutos
     sct.py      Servei Català de Trànsit: tráfico de Cataluña, cada 15 minutos
-  external.py   llamadas a APIs externas: tiempo límite, reintento y certificado
+  external.py   llamadas a APIs externas: tiempo límite, reintento (red, 5xx y 429) y certificado
   demo.py       datos de ejemplo
   db.py         conexión, índices y formato de cada colección
-backend/tests/  96 tests contra MongoDB y Redis reales
+backend/tests/  105 tests contra MongoDB y Redis reales
 observability/  Alloy, Loki y Grafana
 loadtest/       Locust
 ```
@@ -103,6 +103,28 @@ Es un servidor de demostración, sin garantías: para uso real habría que monta
 **Mapas.** El fondo es de OpenStreetMap y el plano de pistas, de OpenSnowMap. Los descarga el navegador de quien
 mira la web y hay que mantener los créditos. Sin internet, los puntos se ven pero el fondo no.
 
+## Las fuentes y sus ETL
+
+Cuatro fuentes, cada una con su ETL: `meteo` (Open-Meteo), `pistas` (LiftRadar), `dgt` y `sct` (tráfico). El
+servicio `etl` las actualiza solo, cada una a su ritmo; si una falla, prueba otra vez a los 5 minutos.
+
+| Endpoint (solo administradores) | Qué hace |
+|---|---|
+| `POST /etl/{source}/run` | Lanza el ETL y contesta al momento **202** con `run_id`. Sigue en segundo plano. 409 si ya está en marcha |
+| `GET /etl/{source}/results` | `last_run`, la última ejecución, y los datos guardados de esa fuente, por páginas |
+| `GET /etl/{source}/history` | Todas las ejecuciones, por páginas |
+
+Cada ejecución queda en `etl_runs` con `status` (`running` mientras dura, luego `ok` o `error`), `started_at`,
+`finished_at`, `duration_ms`, `fetched` (lo que trajo la fuente), `saved` (lo que se guardó) y `error`. Si el
+proceso se para a medias, la ejecución se cierra como interrumpida al lanzar la siguiente.
+
+**Llamadas a las fuentes** (`external.py`): tiempo límite en cada una; los fallos pasajeros (red, 5xx y 429,
+demasiadas peticiones) se reintentan una vez, tras esperar; los demás 4xx no, porque darían lo mismo. Si una
+fuente falla, se conservan sus últimos datos buenos.
+
+`GET /health` dice, por fuente, el estado, cuándo salió bien por última vez y el último error. En la web:
+Administración, Fuentes (lanzar y ver el historial) y Estado (la salud de cada fuente).
+
 ## El tiempo: Open-Meteo
 
 Datos reales, sin clave. El servicio `etl` los actualiza cada hora (`ETL_MINUTES`); si falla, prueba a los 5 minutos.
@@ -112,15 +134,8 @@ Datos reales, sin clave. El servicio `etl` los actualiza cada hora (`ETL_MINUTES
 3. **Cargar:** crea o actualiza por estación, día y tipo, así que repetirlo no duplica. Luego borra los datos de
    ejemplo del tiempo y vacía la caché.
 
-Si Open-Meteo falla, se conservan los últimos datos buenos y el error queda en el historial.
-
-| Endpoint (solo administradores) | Qué hace |
-|---|---|
-| `POST /etl/meteo/run` | Actualiza ahora. 409 si ya está en marcha, 502 si la fuente falla |
-| `GET /etl/meteo/results` | Los datos guardados |
-| `GET /etl/meteo/history` | Las ejecuciones, con su duración y su error |
-
-También está en la web, en Administración, Fuentes. `/health` dice cuándo se actualizó por última vez.
+Si Open-Meteo falla, se conservan los últimos datos buenos y el error queda en el historial. Endpoints:
+`/etl/meteo/run`, `/results` y `/history`.
 
 **Límites.** Son cálculos de un modelo, no medidas de las estaciones, y tampoco los días pasados. Se piden a media
 altura entre la base y la cima. El espesor puede no coincidir con el parte, y no cuenta la nieve artificial.
@@ -139,11 +154,7 @@ El servicio `etl` los lee cada hora (`ETL_MINUTES`), como el tiempo. LiftRadar l
 3. **Cargar:** crea o actualiza por estación y hora de lectura (`checked_at` de LiftRadar), así que leer el mismo
    parte dos veces no duplica. Luego borra los datos de ejemplo de pistas y vacía la caché.
 
-| Endpoint (solo administradores) | Qué hace |
-|---|---|
-| `POST /etl/pistas/run` | Actualiza ahora. 409 si ya está en marcha, 502 si la fuente falla |
-| `GET /etl/pistas/results` | Los datos guardados |
-| `GET /etl/pistas/history` | Las ejecuciones, con su duración y su error |
+Endpoints: `/etl/pistas/run`, `/results` y `/history`.
 
 **Límites.** Los km abiertos son a menudo una estimación de LiftRadar con el largo de las pistas en el mapa. Las
 estaciones de Aragón no tienen boletín de aludes. Los datos son CC BY 4.0: hay que citar "LiftRadar (liftradar.eu)"
@@ -180,7 +191,7 @@ Dónde se ve:
 | `GET /analytics/traffic` | Todas las activas, para el mapa (`important=true`: solo cortes y nieve) |
 | `GET /analytics/snow-vs-traffic` | Por día, nieve caída e incidencias de nieve o corte: cruza meteo y tráfico |
 | `POST /analytics/route` | La ruta trae `traffic`, los avisos del camino |
-| `POST /etl/dgt/run`, `POST /etl/sct/run` | Actualizar ahora (administradores); también `results` y `history` |
+| `POST /etl/dgt/run`, `POST /etl/sct/run` | Lanzar ahora (administradores, 202); también `results` y `history` |
 
 **Límites.** Solo Aragón y Cataluña: dentro de Andorra no hay datos abiertos, y saliendo de otra comunidad el
 primer tramo no tiene avisos. Es el estado de ahora, no el de cuando llegues. Las incidencias de la DGT pueden durar

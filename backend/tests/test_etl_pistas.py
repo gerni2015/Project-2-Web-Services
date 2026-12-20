@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 
 import httpx
 import pytest
-from conftest import bearer
+from conftest import bearer, run_etl
 
 from app import etl, external
 from app.analytics import today
@@ -53,8 +53,8 @@ def transform(*entries):
 def test_saves_our_resorts_and_replaces_the_examples(api, mongo, admin, liftradar):
     mongo.resort_status.insert_one({"resort_id": "cerler", "measured_at": datetime.now(UTC), "is_open": False,
                                     "demo": True})
-    run = api.post("/etl/pistas/run", headers=bearer(admin)).json()
-    assert (run["status"], run["saved"]) == ("ok", 12)  # la de fuera (hintertux) no se guarda
+    run = run_etl(api, admin, "pistas")
+    assert (run["status"], run["fetched"], run["saved"]) == ("ok", 13, 12)  # la de fuera (hintertux) no se guarda
     doc = mongo.resort_status.find_one({"resort_id": "baqueira-beret"})
     assert (doc["is_open"], doc["slopes_open"], doc["slopes_total"], doc["slopes_open_pct"]) == (True, 36, 133, 27.1)
     assert (doc["lifts_open"], doc["lifts_total"]) == (16, 36)
@@ -68,7 +68,7 @@ def test_saves_our_resorts_and_replaces_the_examples(api, mongo, admin, liftrada
 
 def test_same_report_twice_is_one_document(api, mongo, admin, liftradar):
     for _ in range(2):
-        assert api.post("/etl/pistas/run", headers=bearer(admin)).status_code == 200
+        assert run_etl(api, admin, "pistas")["status"] == "ok"
     assert mongo.resort_status.count_documents({}) == 12
     assert api.get("/etl/pistas/history", headers=bearer(admin)).json()["total"] == 2
     assert api.get("/etl/pistas/results", headers=bearer(admin)).json()["total"] == 12
@@ -112,12 +112,10 @@ def test_a_missing_resort_or_report_time_is_skipped():
     [httpx.Response(200, json={"x": 1})], [httpx.Response(200, json={"resorts": []})],
     [httpx.ConnectError("sin red"), httpx.ConnectError("sin red")]])
 def test_a_failure_keeps_the_previous_data(api, mongo, admin, liftradar, bad):
-    api.post("/etl/pistas/run", headers=bearer(admin))
+    run_etl(api, admin, "pistas")
     liftradar[1].extend(bad)
-    r = api.post("/etl/pistas/run", headers=bearer(admin))
-    assert r.status_code == 502 and r.json()["error"]["code"] == "source_unavailable"
-    assert mongo.resort_status.count_documents({}) == 12
-    last = api.get("/etl/pistas/history", headers=bearer(admin)).json()["items"][0]
+    last = run_etl(api, admin, "pistas")
     assert last["status"] == "error" and last["error"]
+    assert mongo.resort_status.count_documents({}) == 12
     health = api.get("/health").json()["sources"]["pistas"]
     assert health["status"] == "error" and health["last_success"]

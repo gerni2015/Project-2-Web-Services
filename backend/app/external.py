@@ -1,4 +1,4 @@
-"""Llamadas a APIs externas: tiempo limite, un reintento y certificado comprobado."""
+"""Llamadas a APIs externas: tiempo limite, un reintento con espera y certificado comprobado."""
 import asyncio
 import ssl
 from functools import lru_cache
@@ -23,7 +23,10 @@ def _tls() -> ssl.SSLContext:
 
 
 async def _get(url: str, params: dict | None, timeout: float) -> httpx.Response:
-    """Reintenta los fallos pasajeros (red o 5xx); los demas los deja salir."""
+    """Reintenta los fallos pasajeros (red, 5xx o 429, demasiadas peticiones), esperando el doble cada vez.
+
+    Los demas errores del cliente (otros 4xx) no se reintentan: repetir la misma peticion daria lo mismo.
+    """
     async with httpx.AsyncClient(timeout=timeout, verify=_tls(), headers={"User-Agent": USER_AGENT}) as http:
         for attempt in range(TRIES):
             try:
@@ -31,7 +34,8 @@ async def _get(url: str, params: dict | None, timeout: float) -> httpx.Response:
                 response.raise_for_status()
                 return response
             except httpx.HTTPError as exc:
-                passing = not isinstance(exc, httpx.HTTPStatusError) or exc.response.status_code >= 500
+                code = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+                passing = code is None or code >= 500 or code == 429
                 if attempt == TRIES - 1 or not passing:
                     raise
                 await asyncio.sleep(PAUSE * 2**attempt)

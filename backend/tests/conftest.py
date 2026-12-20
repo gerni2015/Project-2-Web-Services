@@ -58,6 +58,18 @@ def bearer(tokens):
     return {"Authorization": f"Bearer {tokens['access_token']}"}
 
 
+def run_etl(api, admin, source: str) -> dict:
+    """Lanza un ETL a mano y devuelve su ejecucion, ya acabada.
+
+    La API contesta 202 y lo ejecuta en segundo plano; el cliente de los tests espera a que acabe.
+    """
+    started = api.post(f"/etl/{source}/run", headers=bearer(admin))
+    assert started.status_code == 202, started.text
+    run = api.get(f"/etl/{source}/results", headers=bearer(admin)).json()["last_run"]
+    assert run["_id"] == started.json()["run_id"]
+    return run
+
+
 @pytest.fixture
 def user(api):
     api.post("/auth/register", json={"email": "ana@example.com", "password": PASSWORD, "name": "Ana"})

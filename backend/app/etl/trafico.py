@@ -15,6 +15,7 @@ Las dos fuentes dan formatos distintos, pero se guardan igual en `traffic_incide
 
 Solo se guardan las de Aragon y Cataluna: de ahi salen las rutas a las estaciones.
 """
+import re
 from datetime import datetime
 
 from ..resorts import RESORTS
@@ -59,6 +60,11 @@ def to_float(value: str | None) -> float | None:
         return float(value) if value not in (None, "") else None
     except ValueError:
         return None
+
+
+def count_tags(raw: bytes, tag: str) -> int:
+    """Cuantas etiquetas <tag> (con o sin prefijo) trae el XML, sin leerlo entero otra vez."""
+    return len(re.findall(rb"<(?:[\w.-]+:)?" + tag.encode() + rb"[\s>/]", raw))
 
 
 def local(tag: str) -> str:

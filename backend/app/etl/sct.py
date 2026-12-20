@@ -9,7 +9,7 @@ from xml.etree import ElementTree
 from ..config import get_settings
 from ..external import get_bytes
 from .comun import Source
-from .trafico import COLLECTION, MINUTES, close_missing, incident, local, to_float
+from .trafico import COLLECTION, MINUTES, close_missing, count_tags, incident, local, to_float
 
 WINTER = ("neu", "gel", "cadenes")
 
@@ -66,4 +66,5 @@ def transform(raw: bytes, day0: date, now: datetime) -> list[dict]:
 
 
 SOURCE = Source(COLLECTION, ("source", "incident_id"), extract, transform, minutes=MINUTES,
-                order=(("seen_at", -1), ("_id", 1)), after_load=close_missing)
+                order=(("seen_at", -1), ("_id", 1)), after_load=close_missing,
+                count=lambda raw: count_tags(raw, "featureMember"))
