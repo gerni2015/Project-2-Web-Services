@@ -4,7 +4,7 @@ import { CitySelect, FuelSelect, useCar } from '../components/car.jsx'
 import { SnowSlopesChart } from '../components/charts.jsx'
 import Map, { placeMarker, resortMarker } from '../components/Map.jsx'
 import { Bar, ErrorNotice, Field, Freshness, Light, Load, Select } from '../components/ui.jsx'
-import { CALENDAR, CROWD, REGIONS, day, dec, eur, isoDay, litre, longDay, num } from '../format.js'
+import { AVALANCHE, CALENDAR, CROWD, REGIONS, day, dec, eur, isoDay, litre, longDay, num } from '../format.js'
 import { useApi, useFavorites, useSources, useTitle } from '../hooks.jsx'
 
 export default function Resort() {
@@ -51,6 +51,7 @@ function Detail({ id, tab = '' }) {
           {has('afluencia') && <Fact label="Gente hoy" value={CROWD[crowd_level]} />}
         </dl>
         <Freshness sources={sources} />
+        {has('pistas') && <SlopesSource credits={slopes?.credits} />}
         <WeatherSource />
         <BestDay id={id} /></>}
       </div>
@@ -61,6 +62,19 @@ function Detail({ id, tab = '' }) {
 const WeatherSource = () => (
   <p className="small muted">
     Nieve y tiempo de <a href="https://open-meteo.com/">Open-Meteo</a>, calculados a media altura. El espesor puede no coincidir con el parte de la estación.
+  </p>
+)
+
+const host = (url) => {
+  try { return new URL(url).hostname.replace(/^www\./, '') } catch { return url }
+}
+
+const SlopesSource = ({ credits }) => (
+  <p className="small muted">
+    Pistas, remontes y aludes de <a href="https://liftradar.eu">LiftRadar</a> (CC BY 4.0)
+    {credits?.length ? <>, a partir de {credits.map((url, i) => (
+      <span key={url}>{i > 0 && ', '}<a href={url}>{host(url)}</a></span>
+    ))}</> : ''}. Los km abiertos pueden ser una estimación.
   </p>
 )
 
@@ -81,8 +95,11 @@ function Slopes({ item }) {
         <Fact label="Pistas abiertas" value={slopes?.slopes_open} note={slopes && `de ${slopes.slopes_total}`} />
         <Fact label="Parte abierta" value={slopes?.slopes_open_pct} unit=" %" />
         <Fact label="Remontes abiertos" value={slopes?.lifts_open} note={slopes && `de ${slopes.lifts_total}`} />
+        <Fact label="Km abiertos" value={slopes?.slopes_open_km} unit=" km" note={slopes?.slopes_total_km != null && `de ${num(slopes.slopes_total_km)} km`} />
+        <Fact label="Peligro de aludes" value={AVALANCHE[slopes?.avalanche_level]} note={slopes?.avalanche_level && `${slopes.avalanche_level} de 5`} />
       </dl>}
       <Freshness sources={sources.slice(0, 1)} />
+      {known && <SlopesSource credits={slopes?.credits} />}
       <section>
         <h2>Plano de pistas</h2>
         <p className="prose">Pistas dibujadas con su color de dificultad: verde, azul, roja y negra. Acércate para ver los nombres.</p>

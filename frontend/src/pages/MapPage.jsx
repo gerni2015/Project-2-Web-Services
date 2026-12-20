@@ -77,7 +77,7 @@ export default function MapPage() {
               </button></li>
             ))}</ul>
           )}
-          <p className="small muted">{slopes ? 'El porcentaje es la parte de pistas abiertas.' : 'Los centímetros son el espesor de nieve a media altura, según Open-Meteo.'}</p>
+          <p className="small muted">{slopes ? 'El porcentaje es la parte de pistas abiertas, según LiftRadar.' : 'Los centímetros son el espesor de nieve a media altura, según Open-Meteo.'}</p>
         </aside>
       </div>
     </div>

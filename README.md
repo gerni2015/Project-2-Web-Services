@@ -34,7 +34,7 @@ Para apagar: `docker compose down`. Para borrar también los datos: `docker comp
 Algunos antivirus (Avast, por ejemplo) y redes de empresa firman el tráfico HTTPS con su propio
 certificado. Exporta ese certificado raíz en formato Base64 (`certmgr.msc`, Entidades de certificación
 raíz de confianza) y guárdalo como `backend/certs/antivirus.crt` y `frontend/certs/antivirus.crt`.
-Git los ignora. Se usan al construir las imágenes y para que la API y el ETL puedan llamar a OSRM y a Open-Meteo.
+Git los ignora. Se usan al construir las imágenes y para que la API y el ETL puedan llamar a OSRM, Open-Meteo y LiftRadar.
 
 ## Cómo está hecho
 
@@ -50,11 +50,12 @@ backend/app/    FastAPI
   security.py   claves (argon2), JWT y permisos
   cache.py      Redis: caché y límite de peticiones
   usage.py      request_id, log de cada petición y estadísticas de uso
-  etl.py        trae los datos de las fuentes y los guarda (de momento, el tiempo)
+  etl/          trae los datos de las fuentes y los guarda: lo común en __init__.py,
+                y un archivo por fuente (meteo.py, pistas.py)
   external.py   llamadas a APIs externas: tiempo límite, reintento y certificado
   demo.py       datos de ejemplo
   db.py         conexión, índices y formato de cada colección
-backend/tests/  71 tests contra MongoDB y Redis reales
+backend/tests/  83 tests contra MongoDB y Redis reales
 observability/  Alloy, Loki y Grafana
 loadtest/       Locust
 ```
@@ -119,13 +120,35 @@ También está en la web, en Administración, Fuentes. `/health` dice cuándo se
 altura entre la base y la cima. El espesor puede no coincidir con el parte, y no cuenta la nieve artificial.
 Open-Meteo es gratis para uso no comercial y hay que citarlo; la web lo hace.
 
+## Las pistas: LiftRadar
+
+Datos reales, sin clave, sacados de los partes de las propias estaciones ([liftradar.eu](https://liftradar.eu/api)).
+El servicio `etl` los lee cada hora (`ETL_MINUTES`), como el tiempo. LiftRadar los renueva unas tres veces al día
+(hacia las 8:20, 9:40 y 13:40) y pide no leerlos más de una vez por hora.
+
+1. **Extraer:** una petición a `json/index.json`, que trae todas las estaciones de Europa.
+2. **Transformar:** de las nuestras (mismos ids), abierta (`open`), cerrada (`closed`) o sin parte (`no_report`, que
+   guardamos como "no se sabe", no como 0); remontes y pistas abiertos y totales, el %, los km y el peligro de aludes
+   (1 a 5). Un número que falta o no es creíble queda vacío. Una estación que no viene, o sin hora, no se guarda.
+3. **Cargar:** crea o actualiza por estación y hora de lectura (`checked_at` de LiftRadar), así que leer el mismo
+   parte dos veces no duplica. Luego borra los datos de ejemplo de pistas y vacía la caché.
+
+| Endpoint (solo administradores) | Qué hace |
+|---|---|
+| `POST /etl/pistas/run` | Actualiza ahora. 409 si ya está en marcha, 502 si la fuente falla |
+| `GET /etl/pistas/results` | Los datos guardados |
+| `GET /etl/pistas/history` | Las ejecuciones, con su duración y su error |
+
+**Límites.** Los km abiertos son a menudo una estimación de LiftRadar con el largo de las pistas en el mapa. Las
+estaciones de Aragón no tienen boletín de aludes. Los datos son CC BY 4.0: hay que citar "LiftRadar (liftradar.eu)"
+y las webs de cada parte (`credits`), y la web lo hace.
+
 ## Falta: las demás fuentes de datos
 
-La web solo enseña **datos reales**. De pistas, gente y carburantes todavía no hay, así que esas partes no salen;
+La web solo enseña **datos reales**. De gente y carburantes todavía no hay, así que esas partes no salen;
 aparecen solas cuando su fuente guarda datos (`available` en `/analytics/overview`). Mientras tanto:
 
-- **Hoy y Mapa** enseñan la nieve en lugar de las pistas abiertas.
-- **Planificar** no sabe qué estaciones abren, y lo avisa. Sin precios, puntúa la cercanía.
+- **Planificar**, sin precios, puntúa la cercanía.
 - **Mi ruta** da kilómetros, tiempo y litros, sin euros ni gasolineras. **Carburantes** no sale en el menú.
 
 Para ver la web completa con datos inventados, pon `LOAD_DEMO_DATA=true` en `.env`; la web avisa de cuáles son.
@@ -135,13 +158,14 @@ Para quitarlos, vuelve a `false`, ejecuta `docker compose up -d` y luego:
 docker compose exec api python -m app.demo --clear
 ```
 
-Para conectar otra fuente, en `backend/app/etl.py`:
+Para conectar otra fuente:
 
-1. Escribe su `extract` y su `transform`, que devuelve documentos con los campos de `backend/app/db.py`.
-2. Añádela a `SOURCES` con su colección y los campos que identifican cada documento.
+1. Crea su archivo en `backend/app/etl/` (como `pistas.py`) con su `extract` y su `transform`, que devuelve
+   documentos con los campos de `backend/app/db.py`.
+2. Añádela a `SOURCES` en `backend/app/etl/__init__.py`, con su colección y los campos que identifican cada documento.
 
 Los endpoints, la actualización automática, el historial y el borrado de sus datos de ejemplo ya funcionan para
-cualquier fuente de esa lista. En la web, la pestaña Fuentes solo enseña el tiempo: hay que añadir la nueva.
+cualquier fuente de esa lista. En la web, hay que añadirla a `FEEDS` en la pestaña Fuentes (`Admin.jsx`).
 
 ## Ejemplos de la API
 

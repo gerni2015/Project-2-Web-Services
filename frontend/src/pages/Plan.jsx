@@ -88,7 +88,7 @@ function Results({ data }) {
         </details>
       )}
       <p className="small muted" style={{ marginTop: '1rem' }}>
-        {has('afluencia') ? 'La gente se calcula con lo habitual en cada estación y con los festivos.' : 'Fines de semana y festivos puntúan menos, porque suele haber más gente.'}{data.open_known && ' Las pistas abiertas son las de hoy.'}{!near && ' El gasto es solo de combustible, sin peajes.'} Nieve y tiempo: Open-Meteo.{data.items.some((i) => i.trip.estimated) && ' Las distancias son aproximadas.'}
+        {has('afluencia') ? 'La gente se calcula con lo habitual en cada estación y con los festivos.' : 'Fines de semana y festivos puntúan menos, porque suele haber más gente.'}{data.open_known && ' Las pistas abiertas son las de hoy, según LiftRadar.'}{!near && ' El gasto es solo de combustible, sin peajes.'} Nieve y tiempo: Open-Meteo.{data.items.some((i) => i.trip.estimated) && ' Las distancias son aproximadas.'}
       </p>
     </>
   )

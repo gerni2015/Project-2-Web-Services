@@ -29,6 +29,8 @@ export const ago = (hours) => {
 
 export const REGIONS = { aragon: 'Aragón', catalunya: 'Catalunya', andorra: 'Andorra' }
 export const CROWD = { 1: 'Poca', 2: 'Media', 3: 'Mucha' }
+// Escala europea de peligro de aludes
+export const AVALANCHE = { 1: 'Débil', 2: 'Limitado', 3: 'Notable', 4: 'Fuerte', 5: 'Muy fuerte' }
 export const EXPECTED = { low: 'Poca gente', medium: 'Gente media', high: 'Mucha gente' }
 export const CALENDAR = { low: 'Día laborable', medium: 'Fin de semana', high: 'Festivo o vacaciones' }
 export const SOURCES = { pistas: 'Pistas', meteo: 'Nieve y tiempo', afluencia: 'Gente', carburantes: 'Carburantes' }

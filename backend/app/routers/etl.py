@@ -33,8 +33,8 @@ async def run_now(source: SourceName, request: Request, db: Db):
 @router.get("/{source}/results", responses=errors(400, 401, 403))
 async def results(source: SourceName, db: Db, page: Page = 1, limit: Limit = 25):
     """Los datos ya transformados y guardados de esa fuente, del día más nuevo al más antiguo."""
-    return await _page(db[etl.SOURCES[source.value].collection], {"demo": {"$ne": True}},
-                       [("date", -1), ("_id", 1)], page, limit)
+    found = etl.SOURCES[source.value]
+    return await _page(db[found.collection], {"demo": {"$ne": True}}, [(found.newest, -1), ("_id", 1)], page, limit)
 
 
 @router.get("/{source}/history", responses=errors(400, 401, 403))

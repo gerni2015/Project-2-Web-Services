@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     routing_url: str = "https://router.project-osrm.org"
 
     weather_url: str = "https://api.open-meteo.com/v1/forecast"
+    slopes_url: str = "https://liftradar.eu/json/index.json"
     etl_minutes: int = Field(60, ge=15)  # cada cuanto se actualizan las fuentes
 
     load_demo_data: bool = False

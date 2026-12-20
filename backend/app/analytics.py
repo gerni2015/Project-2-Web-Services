@@ -107,7 +107,8 @@ async def conditions(db, resorts: list[dict]) -> list[dict]:
         result.append({
             "resort": public_resort(r),
             "light": traffic_light(s, w),
-            "slopes": pick(s, "is_open", "slopes_open", "slopes_total", "slopes_open_pct", "lifts_open", "lifts_total"),
+            "slopes": pick(s, "is_open", "slopes_open", "slopes_total", "slopes_open_pct", "lifts_open", "lifts_total",
+                           "slopes_open_km", "slopes_total_km", "avalanche_level", "credits"),
             "weather": pick(w, *WEATHER_FIELDS),
             "crowd_level": c["level"] if c else None,
             "missing": [n for n, d in (("pistas", s), ("meteo", w), ("afluencia", c)) if d is None],

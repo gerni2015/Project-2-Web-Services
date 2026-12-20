@@ -32,6 +32,14 @@ def test_conditions_combine_the_three_sources(api, mongo, user):
     assert r["demo"] is False
 
 
+def test_conditions_show_km_avalanche_and_credits(api, mongo):
+    mongo.resort_status.insert_one({**status(), "slopes_open_km": 12.5, "slopes_total_km": 81, "avalanche_level": 3,
+                                    "credits": ["https://www.cerler.com/"]})
+    slopes = api.get("/analytics/resorts/cerler/conditions").json()["slopes"]
+    assert (slopes["slopes_open_km"], slopes["slopes_total_km"], slopes["avalanche_level"]) == (12.5, 81, 3)
+    assert slopes["credits"] == ["https://www.cerler.com/"]
+
+
 def test_conditions_say_what_is_missing_and_how_old_it_is(api, mongo, user):
     mongo.resort_status.insert_one(status(offset=-3))
     r = api.get("/analytics/resorts/cerler/conditions", headers=bearer(user)).json()

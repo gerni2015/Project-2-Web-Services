@@ -191,25 +191,33 @@ function RawData() {
 }
 
 /* --- Fuentes --- */
-function Sources() {
+const FEEDS = [['meteo', 'Open-Meteo'], ['pistas', 'LiftRadar']]
+
+const Sources = () => (
+  <>
+    <p className="prose">Se actualizan solas cada hora. Si una falla, la web sigue enseñando sus últimos datos buenos.</p>
+    {FEEDS.map(([source, name]) => <Feed key={source} source={source} name={name} />)}
+  </>
+)
+
+function Feed({ source, name }) {
   const [page, setPage] = useState(1)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
-  const state = useApi(`/etl/meteo/history?page=${page}&limit=10`)
+  const state = useApi(`/etl/${source}/history?page=${page}&limit=10`)
   const update = async () => {
     setBusy(true)
     setError(null)
-    await api('/etl/meteo/run', { method: 'POST' }).catch(setError)
+    await api(`/etl/${source}/run`, { method: 'POST' }).catch(setError)
     setBusy(false)
     state.reload()
   }
   return (
     <section>
       <div className="row">
-        <h2>{SOURCES.meteo}: Open-Meteo</h2>
+        <h2>{SOURCES[source]}: {name}</h2>
         <button type="button" className="btn" disabled={busy} onClick={update}>{busy ? 'Actualizando…' : 'Actualizar ahora'}</button>
       </div>
-      <p className="prose">Se actualiza sola. Si falla, la web sigue enseñando los últimos datos buenos.</p>
       <ErrorNotice error={error} />
       <Load state={state}>{(data) => (data.items.length === 0 ? <p className="notice">Todavía no se ha actualizado nunca.</p> : (
         <>

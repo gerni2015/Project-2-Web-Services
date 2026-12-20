@@ -4,7 +4,8 @@ Contrato de datos: quien rellene estas colecciones debe usar estos campos.
 
 resorts         _id, name, short, region, lat, lon, base_m, top_m
 resort_status   resort_id, measured_at, is_open (None = no se sabe), lifts_open,
-                lifts_total, slopes_open, slopes_total, slopes_open_pct
+                lifts_total, slopes_open, slopes_total, slopes_open_pct, slopes_open_km,
+                slopes_total_km, avalanche_level (1-5), credits (webs a citar), updated_at
 weather_daily   resort_id, date, kind (observed|forecast), snowfall_cm,
                 snow_depth_cm, temp_min_c, temp_max_c, wind_max_kmh, updated_at
 crowds          resort_id, date, level (1 baja, 2 media, 3 alta), updated_at
