@@ -5,6 +5,7 @@ from datetime import date, timedelta
 
 from .analytics import (WEATHER_FIELDS, _crowds, _latest_status, _weather, conditions, freshness, is_demo, pick,
                         public_resort, today, trip_cost)
+from . import traffic
 from .resorts import CITIES
 from .route import along, choose_stop
 from .routing import road_route
@@ -70,7 +71,7 @@ async def fuel_on_the_way(db, resort: dict, origin: str, fuel: str) -> dict:
 
 
 async def plan_route(db, resort: dict, origin: dict, car: dict) -> dict:
-    """Ruta en coche, parada para repostar y como esta la estacion al llegar."""
+    """Ruta en coche, avisos de trafico por el camino, parada para repostar y como esta la estacion al llegar."""
     route = await road_route((origin["lat"], origin["lon"]), tuple(resort["access"]))
     stations, latest = await _on_route(db, route, car["fuel"])
     stop = choose_stop(route["km"], stations, car["consumption"], car["tank"], car["level_pct"] / 100)
@@ -87,6 +88,7 @@ async def plan_route(db, resort: dict, origin: dict, car: dict) -> dict:
     arrival = (await conditions(db, [resort]))[0]
     return {
         "origin": origin, "resort": public_resort(resort), "route": route,
+        "traffic": await traffic.on_route(db, route),
         "litres": round(2 * route["km"] * car["consumption"] / 100, 1),
         "trip": stop["options"][0]["trip"] if stop["options"] else cost(average),
         "stop": stop, "arrival": arrival,

@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Query, Request
 
 from .. import analytics as a
-from .. import trips
+from .. import traffic, trips
 from ..cache import cached
 from ..errors import ApiError, errors
 from ..resorts import CITIES, REGIONS
@@ -118,6 +118,48 @@ async def resort_best_day(request: Request, db: Db, resort: Resort, days: Annota
     La gente se estima con fines de semana y festivos: no hay previsión de afluencia.
     """
     return await cached(request, lambda: a.best_day(db, resort, days))
+
+
+_INCIDENT = {"id": "sct-153440", "sources": ["sct"], "road": "C-28", "km": 23.5, "place": None, "type": "nieve",
+             "important": True, "description": "Neu: Obligatori cadenes (Port de la bonaigua)", "severity": 3,
+             "lat": 42.66, "lon": 0.99, "started_at": "2026-12-20T09:16:00Z"}
+_TRAFFIC_SOURCES = [{"source": "dgt", "updated_at": "2026-12-20T18:45:00Z", "age_hours": 0.1, "stale": False},
+                    {"source": "sct", "updated_at": "2026-12-20T18:45:00Z", "age_hours": 0.1, "stale": False}]
+
+
+@router.get("/resorts/{resort_id}/access", responses=example(
+    {"resort": {"id": "baqueira-beret", "name": "Baqueira Beret"}, "important": [{**_INCIDENT, "distance_km": 8.2}],
+     "others": [], "notes": [], "sources": _TRAFFIC_SOURCES}, 404, 429))
+async def resort_access(request: Request, db: Db, resort: Resort):
+    """Avisos de tráfico a menos de 40 km del acceso de la estación. **Cruza tráfico (DGT + SCT) y estaciones.**
+
+    `important`: carreteras cortadas y nieve (cadenas, hielo), que pueden impedir llegar. `others`: obras,
+    retenciones y demás. Si la DGT y el SCT dan la misma incidencia, sale una vez con las dos en `sources`.
+    """
+    return await cached(request, lambda: traffic.resort_access(db, resort))
+
+
+@router.get("/traffic", responses=example(
+    {"total": 1, "items": [_INCIDENT], "notes": ["Solo hay avisos de tráfico de Aragón y Cataluña."],
+     "sources": _TRAFFIC_SOURCES}, 429))
+async def traffic_now(request: Request, db: Db,
+                      important: Annotated[bool, Query(description="Solo cortes y nieve")] = False):
+    """Todas las incidencias de tráfico activas en Aragón y Cataluña, para el mapa."""
+    return await cached(request, lambda: traffic.active(db, important))
+
+
+@router.get("/snow-vs-traffic", responses=example(
+    {"resort": {"id": "baqueira-beret"}, "from": "2026-12-01", "to": "2026-12-20",
+     "series": [{"date": "2026-12-20", "snowfall_cm": 12.4, "incidents": 3}], "correlation": 0.64, "paired_days": 14,
+     "avg_incidents": {"snow_days": 2.5, "dry_days": 0.4}, "traffic_since": "2026-12-20",
+     "missing": {"meteo": [], "trafico": ["2026-12-01"]}, "sources": _TRAFFIC_SOURCES}, 400, 404, 429))
+async def snow_vs_traffic(request: Request, db: Db, resort: Resort, period: Range):
+    """¿Cuando nieva hay más problemas para llegar? **Cruza meteo (Open-Meteo) y tráfico (DGT + SCT).**
+
+    Por día: nieve caída en la estación e incidencias de nieve o corte que había en sus accesos.
+    El tráfico solo se sabe desde que funciona su ETL (`traffic_since`): los días de antes van en `missing.trafico`.
+    """
+    return await cached(request, lambda: traffic.snow_vs_traffic(db, resort, *period))
 
 
 @router.get("/snow-vs-open-slopes", responses=example(
@@ -253,7 +295,11 @@ async def _ends(body: RouteIn | LineIn, db) -> tuple[dict, dict]:
          {"town": "Graus", "price": 1.46, "km": 90, "detour_km": 8, "litres": 17.6, "pay_eur": 25.7, "saving_eur": 1.9}]}},
     400, 404, 429))
 async def route(body: RouteIn, db: Db):
-    """Tu ruta y dónde repostar. **Cruza carburantes, posición, pistas, meteo y afluencia.**
+    """Tu ruta, los avisos de tráfico por el camino y dónde repostar. **Cruza carburantes, tráfico, posición, pistas,
+    meteo y afluencia.**
+
+    `traffic.items`: incidencias activas a menos de 1 km de la ruta (DGT y SCT), primero cortes y nieve, con
+    `route_km`, el km de la ruta en que te las encuentras. Sin ruta real (`route.estimated`), `traffic.checked` es false.
 
     Es un POST para que tu posición no quede en direcciones ni en logs; tampoco se guarda en caché.
     `stop.status`: `not_needed` te llega para ir y volver; `stop` hay que parar (la primera opción es la

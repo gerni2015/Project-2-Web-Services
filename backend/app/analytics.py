@@ -39,7 +39,8 @@ def is_demo(*docs) -> bool:
     return any(d and d.get("demo") for d in docs)
 
 
-DATA = {"pistas": "resort_status", "meteo": "weather_daily", "afluencia": "crowds", "carburantes": "fuel_prices"}
+DATA = {"pistas": "resort_status", "meteo": "weather_daily", "afluencia": "crowds", "carburantes": "fuel_prices",
+        "trafico": "traffic_incidents"}
 
 
 async def demo_sources(db) -> list[str]:
