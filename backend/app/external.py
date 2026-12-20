@@ -8,6 +8,8 @@ import httpx
 
 CERTS = Path("/certs")  # certificado del antivirus, si lo hay: ver README
 TRIES, PAUSE = 2, 0.5
+# Nombre de la app, que piden algunas fuentes (LiftRadar) para avisar si algo cambia. Sin datos personales.
+USER_AGENT = "pyrenees-snow/1.0 (proyecto universitario, UdL)"
 
 
 @lru_cache
@@ -22,7 +24,7 @@ def _tls() -> ssl.SSLContext:
 
 async def _get(url: str, params: dict | None, timeout: float) -> httpx.Response:
     """Reintenta los fallos pasajeros (red o 5xx); los demas los deja salir."""
-    async with httpx.AsyncClient(timeout=timeout, verify=_tls(), headers={"User-Agent": "ski-demo/1.0"}) as http:
+    async with httpx.AsyncClient(timeout=timeout, verify=_tls(), headers={"User-Agent": USER_AGENT}) as http:
         for attempt in range(TRIES):
             try:
                 response = await http.get(url, params=params)

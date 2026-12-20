@@ -68,7 +68,7 @@ export default function Home() {
         <div className="legend" style={{ marginTop: '0.6rem' }}>
           {slopes ? <><span><LightIcon color="green" />Buen día</span><span><LightIcon color="yellow" />Con pegas</span>
           <span><LightIcon color="red" />Cerrada o mal día</span><span><LightIcon color="unknown" />No informa</span>
-          <span className="muted">Cada baliza va de la cota más baja a la más alta y se llena según las pistas abiertas.</span></>
+          <span className="muted">Cada baliza va de la cota más baja a la más alta y se llena según las pistas abiertas (datos de LiftRadar).</span></>
             : <span className="muted">Cada baliza se llena según la nieve que hay: llena son {FULL_SNOW} cm o más. No tenemos datos de qué estaciones están abiertas: míralo en su web antes de ir.</span>}
         </div>
         <section>

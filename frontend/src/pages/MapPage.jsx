@@ -90,7 +90,7 @@ export default function MapPage() {
             <p className="small muted">{traffic.data.total} incidencias de tráfico: con «!», carreteras cortadas o nieve. {traffic.data.notes.join(' ')}</p>
             <TrafficFreshness sources={traffic.data.sources} />
           </>}
-          <p className="small muted">{slopes ? 'El porcentaje es la parte de pistas abiertas.' : 'Los centímetros son el espesor de nieve a media altura, según Open-Meteo.'}</p>
+          <p className="small muted">{slopes ? 'El porcentaje es la parte de pistas abiertas, según LiftRadar.' : 'Los centímetros son el espesor de nieve a media altura, según Open-Meteo.'}</p>
         </aside>
       </div>
     </div>
