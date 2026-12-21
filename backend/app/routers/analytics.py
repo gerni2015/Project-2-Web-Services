@@ -293,7 +293,9 @@ async def _ends(body: RouteIn | LineIn, db) -> tuple[dict, dict]:
     {"route": {"km": 151, "minutes": 130, "estimated": True, "points": [[41.62, 0.62], [42.59, 0.54]]},
      "trip": {"total_eur": 29.4, "per_person_eur": 14.7},
      "stop": {"status": "stop", "range_km": 115, "options": [
-         {"town": "Graus", "price": 1.46, "km": 90, "detour_km": 8, "litres": 17.6, "pay_eur": 25.7, "saving_eur": 1.9}]}},
+         {"town": "Graus", "price": 1.46, "km": 90, "detour_km": 8, "litres": 17.6, "pay_eur": 25.7, "saving_eur": 1.9}]},
+     "stations": [{"id": "4512", "brand": "REPSOL", "town": "Graus", "price": 1.46, "km": 90, "detour_km": 8,
+                   "lat": 42.19, "lon": 0.34}]},
     400, 404, 429))
 async def route(body: RouteIn, db: Db):
     """Tu ruta, los avisos de tráfico por el camino y dónde repostar. **Cruza carburantes, tráfico, posición, pistas,
@@ -303,6 +305,7 @@ async def route(body: RouteIn, db: Db):
     `route_km`, el km de la ruta en que te las encuentras. Sin ruta real (`route.estimated`), `traffic.checked` es false.
 
     Es un POST para que tu posición no quede en direcciones ni en logs; tampoco se guarda en caché.
+    `stations`: todas las gasolineras con precio a menos de 5 km del camino, por km de la ruta.
     `stop.status`: `not_needed` te llega para ir y volver; `stop` hay que parar (la primera opción es la
     mejor); `urgent` vas muy justo y toca parar en la primera; `no_station` no hay ninguna a tu alcance.
     """

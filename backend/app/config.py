@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     # Trafico (cada 15 minutos): la DGT para Aragon y el Servei Catala de Transit para Cataluna.
     dgt_url: str = "https://nap.dgt.es/datex2/v3/dgt/SituationPublication/datex2_v37.xml"
     sct_url: str = "https://www.gencat.cat/transit/opendata/incidenciesGML.xml"
+    # Precios de las gasolineras (cada 6 horas), del Ministerio para la Transicion Ecologica.
+    fuel_url: str = "https://energia.serviciosmin.gob.es/ServiciosRestCarburantes/PreciosCarburantes"
 
     load_demo_data: bool = False
     cache_enabled: bool = True

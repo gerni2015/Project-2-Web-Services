@@ -70,12 +70,13 @@ async def circuit(db, name: str, now: datetime) -> dict:
     return {"circuit": "open", "paused_until": until} if now < until else {"circuit": "half_open", "paused_until": None}
 
 
-async def start(db, redis, name: str, trigger: str) -> dict:
+async def start(db, redis, name: str, trigger: str, ignore_pause: bool = False) -> dict:
     """Reserva la fuente y apunta la ejecucion en `etl_runs` como "running".
 
-    Da 503 si la fuente esta en pausa (circuit breaker) y 409 si ya esta en marcha.
+    Da 503 si la fuente esta en pausa (circuit breaker) y 409 si ya esta en marcha. `ignore_pause`: la prueba
+    que hace el programador al arrancar (ver `due`).
     """
-    paused_until = (await circuit(db, name, datetime.now(UTC)))["paused_until"]
+    paused_until = None if ignore_pause else (await circuit(db, name, datetime.now(UTC)))["paused_until"]
     if paused_until:
         wait = max(1, round((paused_until - datetime.now(UTC)).total_seconds()))
         raise ApiError(503, "source_paused",
@@ -130,9 +131,9 @@ async def execute(db, redis, run: dict) -> dict:
     return run
 
 
-async def run(db, redis, name: str, trigger: str) -> dict:
+async def run(db, redis, name: str, trigger: str, ignore_pause: bool = False) -> dict:
     """Ejecuta un ETL de principio a fin (el programador). La API usa start y execute por separado."""
-    return await execute(db, redis, await start(db, redis, name, trigger))
+    return await execute(db, redis, await start(db, redis, name, trigger, ignore_pause))
 
 
 async def last_runs(db) -> dict[str, dict]:
@@ -161,19 +162,27 @@ def wait_seconds(state: dict, now: datetime, minutes: int | None = None) -> floa
     return max(0.0, (state["last_run"] + timedelta(minutes=every) - now).total_seconds())
 
 
+def due(state: dict, now: datetime, minutes: int | None, starting: bool) -> bool:
+    """Si toca ejecutarla ya. Al arrancar el servicio, una fuente en pausa se prueba una vez: la pausa sale del
+    historial y sobrevive al reinicio, y quien reinicia suele haber cambiado algo (la direccion, la red)."""
+    return bool(starting and state.get("paused_until")) or wait_seconds(state, now, minutes) == 0
+
+
 async def schedule() -> None:
     setup_logging()
     redis = create_redis()
     async with create_client() as client:
         db = client[get_settings().mongo_db]
         event("etl_scheduler_started", sources={n: s.minutes or get_settings().etl_minutes for n, s in SOURCES.items()})
+        starting = True
         while True:
             for name, state in (await _states(db)).items():
-                if wait_seconds(state, datetime.now(UTC), SOURCES[name].minutes) == 0:
+                if due(state, datetime.now(UTC), SOURCES[name].minutes, starting):
                     try:
-                        await run(db, redis, name, "scheduled")
+                        await run(db, redis, name, "scheduled", ignore_pause=starting)
                     except (PyMongoError, ApiError) as exc:  # sin base de datos, o ya en marcha: se prueba luego
                         event("etl_postponed", 30, source=name, error=type(exc).__name__)
+            starting = False
             await asyncio.sleep(30)
 
 

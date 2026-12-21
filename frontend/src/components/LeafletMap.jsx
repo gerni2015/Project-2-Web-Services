@@ -62,6 +62,7 @@ export default function LeafletMap({ markers = [], line, dashed, pistes, view, l
       }).addTo(layer.current)
       if (m.onClick) marker.on('click', () => latest.current.find((x) => x.id === m.id)?.onClick())
       marker.getElement()?.setAttribute('aria-label', m.title ?? m.text ?? '')
+      if (m.title) marker.getElement()?.setAttribute('title', m.title)  // se ve al pasar el raton
     }
   }, [drawn, pistes, big]) // eslint-disable-line
 

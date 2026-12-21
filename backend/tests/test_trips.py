@@ -81,6 +81,8 @@ def test_route_endpoint(api, mongo):
     r = api.post("/analytics/route", json=body).json()
     assert r["route"]["estimated"] is True and r["stop"]["status"] == "stop"
     assert [o["id"] for o in r["stop"]["options"]] == ["barata", "cara"]
+    assert {s["id"] for s in r["stations"]} == {"barata", "cara"}  # la de Barcelona no esta en el camino
+    assert {"km", "detour_km", "price", "brand", "town", "lat", "lon"} <= set(r["stations"][0])
     assert r["trip"]["per_person_eur"] == pytest.approx(r["trip"]["total_eur"] / 2, abs=0.01)
     assert r["arrival"]["slopes"]["slopes_open_pct"] == 60
 

@@ -10,7 +10,8 @@ weather_daily   resort_id, date, kind (observed|forecast), snowfall_cm,
                 snow_depth_cm, temp_min_c, temp_max_c, wind_max_kmh, updated_at
 crowds          resort_id, date, level (1 baja, 2 media, 3 alta), updated_at
 fuel_prices     station_id, date, brand, town, region (aragon|catalunya|None),
-                location (GeoJSON), diesel, gas95, gas98 (None = no lo vende), updated_at
+                location (GeoJSON), diesel, gas95, gas98 (None = no lo vende), measured_at
+                (hora de la lista del Ministerio), updated_at
 traffic_incidents  source (dgt|sct), incident_id, road, km, place, type, description, severity (1-5),
                 location (GeoJSON), resorts [{id, km}], started_at, seen_at, active, ended_at
                 (ver etl/trafico.py)

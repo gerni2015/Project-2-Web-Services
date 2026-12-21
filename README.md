@@ -58,10 +58,11 @@ backend/app/    FastAPI
     trafico.py  formato común de una incidencia de tráfico e histórico
     dgt.py      DGT: tráfico de Aragón, cada 15 minutos
     sct.py      Servei Català de Trànsit: tráfico de Cataluña, cada 15 minutos
+    carburantes.py  Ministerio: precios de las gasolineras, cada 6 horas
   external.py   llamadas a APIs externas: tiempo límite, reintento (red, 5xx y 429) y certificado
   demo.py       datos de ejemplo
   db.py         conexión, índices y formato de cada colección
-backend/tests/  109 tests contra MongoDB y Redis reales
+backend/tests/  120 tests contra MongoDB y Redis reales
 observability/  Alloy, Loki y Grafana
 loadtest/       Locust
 ```
@@ -105,7 +106,8 @@ mira la web y hay que mantener los créditos. Sin internet, los puntos se ven pe
 
 ## Las fuentes y sus ETL
 
-Cuatro fuentes, cada una con su ETL: `meteo` (Open-Meteo), `pistas` (LiftRadar), `dgt` y `sct` (tráfico). El
+Cinco fuentes, cada una con su ETL: `meteo` (Open-Meteo), `pistas` (LiftRadar), `dgt` y `sct` (tráfico) y
+`carburantes` (Ministerio). El
 servicio `etl` las actualiza solo, cada una a su ritmo; si una falla, prueba otra vez a los 5 minutos.
 
 | Endpoint (solo administradores) | Qué hace |
@@ -126,6 +128,8 @@ fuente falla, se conservan sus últimos datos buenos.
 Ni el programador ni el botón la llaman (el botón da 503 con `Retry-After`) y la web enseña sus últimos datos
 buenos. Pasada la pausa se permite una sola llamada de prueba: si sale bien, todo sigue normal; si falla, otra
 pausa. El estado sale del historial de ejecuciones, así que vale igual para la API y para el servicio `etl`.
+Como sale del historial, la pausa sobrevive a un reinicio: por eso, al arrancar, el servicio `etl` prueba una vez
+cada fuente en pausa (quien reinicia suele haber cambiado algo, como la dirección de la fuente).
 
 `GET /health` dice, por fuente, el estado, cuándo salió bien por última vez, el último error y si está en pausa
 (`circuit`: `closed`, `open` o `half_open`, y `paused_until`). En la web:
@@ -203,13 +207,34 @@ Dónde se ve:
 primer tramo no tiene avisos. Es el estado de ahora, no el de cuando llegues. Las incidencias de la DGT pueden durar
 meses (obras, desprendimientos): la web dice desde cuándo. El SCT da los textos en catalán y se dejan así.
 
-## Falta: las demás fuentes de datos
+## Los carburantes: el Ministerio
 
-La web solo enseña **datos reales**. De gente y carburantes todavía no hay, así que esas partes no salen;
-aparecen solas cuando su fuente guarda datos (`available` en `/analytics/overview`). Mientras tanto:
+Datos reales y oficiales, sin clave: el Ministerio para la Transición Ecológica publica los precios que cada
+gasolinera de España está obligada a comunicar
+([API REST](https://energia.serviciosmin.gob.es/ServiciosRestCarburantes/PreciosCarburantes/help)). La dirección
+antigua (`sedeaplicaciones.minetur.gob.es`) ya no funciona: da 503.
+El servicio `etl` los lee cada 6 horas: los precios cambian a lo largo del día.
 
-- **Planificar**, sin precios, puntúa la cercanía.
-- **Mi ruta** da kilómetros, tiempo y litros, sin euros ni gasolineras. **Carburantes** no sale en el menú.
+1. **Extraer:** una petición por comunidad, Aragón (`FiltroCCAA/02`) y Cataluña (`FiltroCCAA/09`), que es por
+   donde se va a las estaciones. Unas 1.900 gasolineras. Si la lista de ahora viene vacía (al Ministerio le pasa),
+   se piden los precios de ayer del histórico (`EstacionesTerrestresHist`), con su fecha.
+2. **Transformar:** el Ministerio da los números como texto con coma (`"1,459"`) y vacío si no lo vende. Se guardan
+   el diésel (gasóleo A), la gasolina 95 y la 98, la marca, el pueblo, la comunidad y el punto. Un precio fuera de
+   0,50 a 4 €/l queda vacío; una gasolinera sin ningún precio o sin coordenadas no se guarda.
+3. **Cargar:** un documento por gasolinera y día (la fecha de la lista), así que leerla varias veces el mismo día
+   deja el último precio, y cada día nuevo suma uno: de ahí sale la evolución de 30 días. Se borra lo de hace más
+   de 45 días y los datos de ejemplo de gasolineras.
+
+Con datos, la web enseña sola los euros del viaje, las gasolineras del camino, la página **Carburantes** y el
+diésel medio en Comparar. **Límites.** Andorra no está: se usan las gasolineras españolas antes de la frontera. El
+servicio del Ministerio a veces no contesta: entonces se reintenta y la web sigue con los últimos precios. La web
+siempre enseña el último día guardado, y avisa si tiene más de 48 horas.
+
+## Falta: la gente que hay en cada estación
+
+La web solo enseña **datos reales**. De cuánta gente hay no existen datos abiertos, así que esa parte no sale;
+aparecería sola si su fuente guardara datos (`available` en `/analytics/overview`). Mientras tanto, **Planificar**
+puntúa los días laborables como más tranquilos.
 
 Para ver la web completa con datos inventados, pon `LOAD_DEMO_DATA=true` en `.env`; la web avisa de cuáles son.
 Para quitarlos, vuelve a `false`, ejecuta `docker compose up -d` y luego:

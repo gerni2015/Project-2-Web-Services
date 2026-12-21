@@ -116,6 +116,13 @@ function Result({ data, from }) {
   const { route, stop, origin, resort, arrival } = data
   const [picked, setPicked] = useState(0)
   const option = stop.options[picked]
+  const stations = data.stations ?? []
+  const [seen, setSeen] = useState(null) // la gasolinera que se ha pulsado en el mapa
+  const cheapest = stations.length ? Math.min(...stations.map((s) => s.price)) : null
+  const pick = (id) => {
+    const i = stop.options.findIndex((o) => o.id === id)
+    if (i >= 0) { setPicked(i); setSeen(null) } else setSeen(id)
+  }
   const trip = option?.trip ?? data.trip
   // El camino pasando por la gasolinera elegida. Mientras llega, se ve la ruta directa.
   const [lines, setLines] = useState({})
@@ -140,9 +147,13 @@ function Result({ data, from }) {
           { id: 'start', lat: origin.lat, lon: origin.lon, kind: 'start', text: origin.name },
           (has('pistas') ? resortMarker : placeMarker)(arrival),
           ...(has('trafico') ? data.traffic.items.filter((i) => i.important).map((i) => trafficMarker(i)) : []),
-          ...stop.options.map((o, i) => ({
-            id: o.id, lat: o.lat, lon: o.lon, kind: 'price', text: `${o.town} ${litre(o.price)}`, selected: i === picked, onClick: () => setPicked(i) })),
+          // Todas las del camino, en pequeño; la parada elegida, con su precio.
+          ...stations.filter((s) => s.id !== option?.id).map((s) => ({
+            id: s.id, lat: s.lat, lon: s.lon, kind: `fuel${s.price === cheapest ? ' cheap' : ''}`, selected: s.id === seen,
+            title: `${s.town}, ${s.brand}: ${litre(s.price)}`, onClick: () => pick(s.id) })),
+          ...(option ? [{ id: option.id, lat: option.lat, lon: option.lon, kind: 'price', selected: true, text: `${option.town} ${litre(option.price)}` }] : []),
         ]} />
+      {prices && stations.length > 0 && <Stations stations={stations} stop={option} seen={seen} cheapest={cheapest} onPick={pick} />}
       <p className="small muted" style={{ marginTop: '0.5rem' }}>{route.estimated
         ? 'Ahora no podemos calcular la ruta por carretera: la línea es recta y los kilómetros, aproximados.'
         : has('trafico')
@@ -184,30 +195,47 @@ const directions = (resort, stop) => `https://www.google.com/maps/dir/?${new URL
 
 function Stop({ stop, picked, setPicked, missing, prices }) {
   if (stop.status === 'not_needed') {
-    return <div className="stop"><h2>No hace falta que pares</h2><p>Con lo que llevas haces unos {num(stop.range_km)} km sin tocar la reserva: te llega para ir y volver.</p></div>
+    return <section className="refuel"><h2>No hace falta que pares</h2><p>Con lo que llevas haces unos {num(stop.range_km)} km sin tocar la reserva: te llega para ir y volver.</p></section>
   }
   if (stop.status === 'no_station') {
     return (
-      <div className="stop warn"><h2>{!prices ? 'Tendrás que repostar' : missing ? 'No tenemos precios en esta ruta' : 'No llegas a ninguna gasolinera de la ruta'}</h2>
-        <p>Con lo que llevas haces unos {num(stop.range_km)} km sin tocar la reserva, y no te llega para ir y volver. Reposta antes de salir.</p></div>
+      <section className="refuel warn"><h2>{!prices ? 'Tendrás que repostar' : missing ? 'No tenemos precios en esta ruta' : 'No llegas a ninguna gasolinera de la ruta'}</h2>
+        <p>Con lo que llevas haces unos {num(stop.range_km)} km sin tocar la reserva, y no te llega para ir y volver. Reposta antes de salir.</p></section>
     )
   }
   const o = stop.options[picked]
   return (
-    <div className={`stop${stop.status === 'urgent' ? ' warn' : ''}`}>
-      <h2>{stop.status === 'urgent' ? `Vas muy justo: para en ${o.town}` : `Reposta en ${o.town}`}</h2>
-      <p className="price">{num(o.litres)} litros, {eur(o.pay_eur)}</p>
-      <p>{o.brand}, hacia el km {num(o.km)}, a {litre(o.price)}. {o.detour_km < 2 ? 'Te pilla de paso' : `Te desvías unos ${num(o.detour_km)} km entre ida y vuelta`}.
-        {o.saving_eur >= 0.5 && ` Ahorras ${eur(o.saving_eur)} frente a la media de la ruta.`}</p>
-      <p>{o.covers_return ? 'Con eso vuelves a casa sin parar otra vez.' : 'No te llegará para la vuelta: tendrás que repostar otra vez.'}</p>
-      {stop.options.length > 1 && (
-        <ul className="picks">{stop.options.map((s, i) => (
-          <li key={s.id}><button type="button" aria-pressed={i === picked} onClick={() => setPicked(i)}>
-            <span><strong>{s.town}</strong>{i === 0 && ' (recomendada)'}<span className="small muted" style={{ display: 'block' }}>km {num(s.km)}, {num(s.detour_km)} km de desvío</span></span>
-            <span className="num">{litre(s.price)}</span>
-          </button></li>
-        ))}</ul>
-      )}
-    </div>
+    <section className={`refuel${stop.status === 'urgent' ? ' warn' : ''}`} aria-label="Dónde repostar">
+      <h2>{stop.status === 'urgent' ? `Vas muy justo: para en ${o.town}` : `Reposta en ${o.town}`}{picked > 0 && ' (otra opción)'}</h2>
+      <p><strong>{num(o.litres)} litros, {eur(o.pay_eur)}</strong> en {o.brand}, km {num(o.km)} de tu ruta, a {litre(o.price)}.</p>
+      <p className="small muted">{o.detour_km < 2 ? 'Te pilla de paso' : `Te desvías unos ${num(o.detour_km)} km entre ida y vuelta`}.
+        {o.saving_eur >= 0.5 && ` Ahorras ${eur(o.saving_eur)} frente a la media de la ruta.`}
+        {' '}{o.covers_return ? 'Con eso vuelves a casa sin parar otra vez.' : 'No te llegará para la vuelta: tendrás que repostar otra vez.'}</p>
+      {picked > 0 && <p className="small"><button type="button" className="link" onClick={() => setPicked(0)}>Volver a la recomendada</button></p>}
+    </section>
+  )
+}
+
+/** Todas las gasolineras del camino, por km, plegadas: se abren si se quiere mirar. */
+function Stations({ stations, stop, seen, cheapest, onPick }) {
+  const marked = stations.find((s) => s.id === seen)
+  return (
+    <>
+      {marked && <p className="small" style={{ marginTop: '0.5rem' }}><strong>{marked.town}</strong>, {marked.brand}: {litre(marked.price)}, km {num(marked.km)} de tu ruta{marked.detour_km >= 2 && `, ${num(marked.detour_km)} km de desvío`}.</p>}
+      <details className="more fuel-list">
+        <summary>Las {num(stations.length)} gasolineras de tu ruta</summary>
+        <div className="scroll list-scroll"><table className="small">
+          <thead><tr><th className="r">Km</th><th>Dónde</th><th className="r">Precio</th><th className="r">Desvío</th></tr></thead>
+          <tbody>{stations.map((s) => (
+            <tr key={s.id} className={s.id === stop?.id ? 'here' : undefined}>
+              <td className="r">{num(s.km)}</td>
+              <td><button type="button" className="link" onClick={() => onPick(s.id)}>{s.town}</button> <span className="muted">{s.brand}</span>
+                {s.id === stop?.id && ' · parada'}{s.price === cheapest && ' · la más barata'}</td>
+              <td className="r">{litre(s.price)}</td><td className="r">{s.detour_km < 2 ? 'de paso' : `${num(s.detour_km)} km`}</td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      </details>
+    </>
   )
 }

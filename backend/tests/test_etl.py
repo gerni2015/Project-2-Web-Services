@@ -183,3 +183,12 @@ def test_the_scheduler_waits_out_the_pause():
     paused = {"status": "error", "last_run": now, "paused_until": now + timedelta(minutes=30)}
     assert etl.wait_seconds(paused, now) == 1800
     assert etl.wait_seconds({**paused, "paused_until": None}, now) == 300
+
+
+def test_on_start_a_paused_source_is_tried_once():
+    now = datetime.now(UTC)
+    paused = {"status": "error", "last_run": now, "paused_until": now + timedelta(minutes=30)}
+    assert etl.due(paused, now, None, starting=True)
+    assert not etl.due(paused, now, None, starting=False)
+    fresh = {"status": "ok", "last_run": now, "paused_until": None}
+    assert not etl.due(fresh, now, None, starting=True)  # sin pausa, espera su turno como siempre

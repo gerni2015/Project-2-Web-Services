@@ -58,7 +58,7 @@ services:
       retries: 5
       start_period: 20s
 
-  # Trae los datos de las fuentes externas (python -m app.etl): el tiempo cada hora, el trafico cada 15 minutos.
+  # Trae los datos de las fuentes externas (python -m app.etl): el tiempo y las pistas cada hora, el trafico cada 15 minutos y los carburantes cada 6 horas.
   etl:
     build: ./backend
     command: ["python", "-m", "app.etl"]

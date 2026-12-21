@@ -196,6 +196,7 @@ const FEEDS = {
   pistas: ['Pistas: LiftRadar', 'Pistas, remontes y aludes. Cada hora: LiftRadar pide no leerlo más.'],
   dgt: ['Tráfico: DGT', 'Incidencias de Aragón (y las pocas de Cataluña que da la DGT). Cada 15 minutos.'],
   sct: ['Tráfico: Servei Català de Trànsit', 'Incidencias de Cataluña. Cada 15 minutos.'],
+  carburantes: ['Carburantes: Ministerio', 'Precios de las gasolineras de Aragón y Cataluña. Cada 6 horas.'],
 }
 
 function Sources() {
@@ -226,7 +227,7 @@ function Sources() {
   }
   return (
     <section>
-      <Segmented legend="Fuente" name="feed" value={feed} onChange={pick} options={[['meteo', 'Tiempo'], ['pistas', 'Pistas'], ['dgt', 'DGT'], ['sct', 'SCT']]} />
+      <Segmented legend="Fuente" name="feed" value={feed} onChange={pick} options={[['meteo', 'Tiempo'], ['pistas', 'Pistas'], ['dgt', 'DGT'], ['sct', 'SCT'], ['carburantes', 'Carburantes']]} />
       <div className="row">
         <h2>{FEEDS[feed][0]}</h2>
         <button type="button" className="btn" disabled={busy} onClick={update}>{busy ? 'Actualizando…' : 'Actualizar ahora'}</button>

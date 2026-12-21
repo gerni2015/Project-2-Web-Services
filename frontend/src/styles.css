@@ -293,3 +293,14 @@ dialog h2 { margin-bottom: 1rem; }
 .pin.traffic { width: 0.9rem; height: 0.9rem; padding: 0; border-radius: 50%; justify-content: center; background: var(--unknown); border-color: var(--snow); }
 .pin.traffic.hot { width: 1.35rem; height: 1.35rem; background: var(--red); color: #fff; font-size: 0.85rem; }
 .pin.traffic.selected { outline: 3px solid var(--ink); }
+
+/* Repostar en Mi ruta: discreto, como los avisos de trafico */
+.refuel { margin: 1.2rem 0; padding: 1rem 1.2rem; border: 1.5px solid var(--shadow); border-radius: 6px; display: grid; gap: 0.35rem; }
+.refuel.warn { border-color: var(--orange); border-left-width: 0.5rem; }
+.refuel h2 { font-size: 1.25rem; }
+.pin.fuel { width: 0.7rem; height: 0.7rem; padding: 0; border-radius: 50%; background: #fff; border: 2px solid var(--ink); cursor: pointer; }
+.pin.fuel.cheap { background: var(--green); border-color: #fff; }
+.pin.fuel.selected { outline: 3px solid var(--ink); }
+tr.here td { font-weight: 700; }
+.fuel-list summary { font-size: 1.1rem; font-weight: 750; padding: 0.6rem 0.9rem; background: var(--shade); border-radius: 6px; }
+.fuel-list[open] summary { margin-bottom: 0.4rem; }

@@ -92,6 +92,8 @@ async def plan_route(db, resort: dict, origin: dict, car: dict) -> dict:
         "litres": round(2 * route["km"] * car["consumption"] / 100, 1),
         "trip": stop["options"][0]["trip"] if stop["options"] else cost(average),
         "stop": stop, "arrival": arrival,
+        # Todas las gasolineras del camino, por km: el mapa las enseña y la parada elegida es una de ellas.
+        "stations": stations,
         "missing": [] if stations else ["carburantes"],
         "notes": [ANDORRA] if resort["region"] == "andorra" else [],
         "sources": [freshness("carburantes", latest), *arrival["sources"]],
