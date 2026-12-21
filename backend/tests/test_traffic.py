@@ -125,7 +125,7 @@ def test_what_disappears_is_closed_and_kept(api, mongo, admin, feeds):
     assert run_etl(api, admin, "sct")["status"] == "ok"  # otra vez: no duplica
     assert mongo.traffic_incidents.count_documents({"source": "sct"}) == 3
     feeds["sct"] = sct_xml(CLOSED, CITY)  # ya no hace falta poner cadenas
-    api.post("/etl/sct/run", headers=bearer(admin))
+    run_etl(api, admin, "sct")
     gone = mongo.traffic_incidents.find_one({"source": "sct", "incident_id": "100"})
     assert gone["active"] is False and gone["ended_at"] is not None
     assert mongo.traffic_incidents.count_documents({"active": True}) == 5

@@ -8,3 +8,6 @@ PyJWT>=2.10,<3
 argon2-cffi>=23.1
 httpx>=0.28,<1
 pytest>=8.3,<9
+grpcio>=1.68,<2
+grpcio-tools>=1.68,<2  # genera el codigo del .proto al construir la imagen
+protobuf>=5.29,<7

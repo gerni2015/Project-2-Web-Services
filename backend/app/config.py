@@ -31,6 +31,14 @@ class Settings(BaseSettings):
     # Precios de las gasolineras (cada 6 horas), del Ministerio para la Transicion Ecologica.
     fuel_url: str = "https://energia.serviciosmin.gob.es/ServiciosRestCarburantes/PreciosCarburantes"
 
+    # Servicio de ingesta (los ETL) por gRPC, solo en la red interna de Docker. El secreto lo comparten la API y
+    # el servicio; vacio, el servicio no acepta ninguna llamada.
+    ingestion_url: str = "etl:50051"
+    ingestion_secret: str = ""
+    ingestion_port: int = 50051
+    grpc_timeout_seconds: float = 5.0
+    ingestion_reads: bool = True  # false: /history y /results van directos a MongoDB, para medir lo que cuesta gRPC
+
     load_demo_data: bool = False
     cache_enabled: bool = True
     cache_ttl_seconds: int = 60

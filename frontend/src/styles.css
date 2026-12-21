@@ -304,3 +304,9 @@ dialog h2 { margin-bottom: 1rem; }
 tr.here td { font-weight: 700; }
 .fuel-list summary { font-size: 1.1rem; font-weight: 750; padding: 0.6rem 0.9rem; background: var(--shade); border-radius: 6px; }
 .fuel-list[open] summary { margin-bottom: 0.4rem; }
+
+/* Progreso en directo de un ETL (Administracion, Fuentes) */
+.run-progress { display: grid; gap: 0.35rem; margin: 0.8rem 0; padding: 0.8rem 1rem; border: 1.5px solid var(--shadow); border-radius: 6px; }
+.run-progress .bar { width: 100%; }
+.run-progress .bar > i { transition: width 0.3s; }
+.run-progress.warn { border-color: var(--orange); }

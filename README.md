@@ -40,6 +40,7 @@ Git los ignora. Se usan al construir las imágenes y para que la API y el ETL pu
 
 ```
 frontend/       React + Vite, servido por nginx, que reenvía /api a la API
+backend/proto/  contrato gRPC del servicio de ingesta (el código se genera al construir la imagen)
 backend/app/    FastAPI
   routers/      auth, users, analytics, etl, admin (y /health)
   analytics.py  consultas que cruzan colecciones
@@ -59,10 +60,11 @@ backend/app/    FastAPI
     dgt.py      DGT: tráfico de Aragón, cada 15 minutos
     sct.py      Servei Català de Trànsit: tráfico de Cataluña, cada 15 minutos
     carburantes.py  Ministerio: precios de las gasolineras, cada 6 horas
+  ingestion/    servicio de ingesta por gRPC: el servidor (en el contenedor etl) y el cliente (en la API)
   external.py   llamadas a APIs externas: tiempo límite, reintento (red, 5xx y 429) y certificado
   demo.py       datos de ejemplo
   db.py         conexión, índices y formato de cada colección
-backend/tests/  120 tests contra MongoDB y Redis reales
+backend/tests/  134 tests contra MongoDB y Redis reales
 observability/  Alloy, Loki y Grafana
 loadtest/       Locust
 ```
@@ -112,9 +114,11 @@ servicio `etl` las actualiza solo, cada una a su ritmo; si una falla, prueba otr
 
 | Endpoint (solo administradores) | Qué hace |
 |---|---|
-| `POST /etl/{source}/run` | Lanza el ETL y contesta al momento **202** con `run_id`. Sigue en segundo plano. 409 si ya está en marcha |
-| `GET /etl/{source}/results` | `last_run`, la última ejecución, y los datos guardados de esa fuente, por páginas |
-| `GET /etl/{source}/history` | Todas las ejecuciones, por páginas |
+| `POST /etl/{source}/run` | Lanza el ETL (gRPC `StartRun`) y contesta al momento **202** con `run_id`. Con `Idempotency-Key`, repetirla da la misma ejecución. 409 si ya está en marcha |
+| `GET /etl/{source}/runs/{run_id}` | Una ejecución (gRPC `GetRun`) |
+| `GET /etl/{source}/runs/{run_id}/events` | Su progreso en directo, como eventos del servidor (SSE), desde gRPC `WatchRun` |
+| `GET /etl/{source}/results` | `last_run`, la última ejecución, y los datos guardados de esa fuente, por páginas (gRPC `ListResults`) |
+| `GET /etl/{source}/history` | Todas las ejecuciones, por páginas (gRPC `ListRuns`) |
 
 Cada ejecución queda en `etl_runs` con `status` (`running` mientras dura, luego `ok` o `error`), `started_at`,
 `finished_at`, `duration_ms`, `fetched` (lo que trajo la fuente), `saved` (lo que se guardó) y `error`. Si el
@@ -134,6 +138,64 @@ cada fuente en pausa (quien reinicia suele haber cambiado algo, como la direcci�
 `GET /health` dice, por fuente, el estado, cuándo salió bien por última vez, el último error y si está en pausa
 (`circuit`: `closed`, `open` o `half_open`, y `paused_until`). En la web:
 Administración, Fuentes (lanzar y ver el historial) y Estado (la salud de cada fuente).
+
+## El servicio de ingesta por gRPC
+
+Los ETL corren en su propio servicio, el contenedor `etl`, que hace dos cosas: el programador (cada fuente cuando
+le toca) y un servidor **gRPC** en el puerto 50051. La API REST no ejecuta ningún ETL: se los pide a ese servicio.
+
+```
+navegador ──REST/SSE──> API (FastAPI) ──gRPC──> servicio de ingesta (etl) ──> fuentes externas
+                          │                          │
+                          └──────── MongoDB <────────┘   (los dos leen y escriben la misma base de datos)
+```
+
+**Contrato** (`backend/proto/ingestion/v1/ingestion.proto`):
+
+| RPC | Qué hace |
+|---|---|
+| `StartRun(source, request_key)` → `Run` | Lanza una ejecución y contesta sin esperar. Idempotente: con el mismo `request_key`, la misma ejecución |
+| `GetRun(run_id)` → `Run` | Una ejecución: estado, traídos, guardados, error, duración |
+| `WatchRun(run_id)` → `stream RunEvent` | El progreso mientras dura (`fetched`, `stored`, `message`, `finished`) |
+| `ListRuns(source, page, limit)` → `RunPage` | Las ejecuciones de una fuente, por páginas (`/history`) |
+| `ListResults(source, page, limit)` → `ResultPage` | La última ejecución y los datos guardados, por páginas (`/results`) |
+
+El código de Python se genera con `grpc_tools.protoc` al construir la imagen (`backend/Dockerfile`), así que no
+está en git. Un cambio incompatible iría en un paquete `v2`, sin romper a quien use `v1`.
+
+**Idempotencia.** La web manda una `Idempotency-Key` nueva cada vez que se pulsa el botón. Si la petición se
+repite (un corte de red, un doble clic que llega dos veces), el servicio encuentra esa clave en `etl_runs` y
+devuelve la ejecución que ya existe. Un índice único (fuente + clave) lo garantiza aunque lleguen a la vez.
+
+**Seguridad.** El puerto 50051 no se publica (`expose`, no `ports`): solo se llega desde la red interna de
+Docker. Además, cada llamada lleva el secreto compartido `INGESTION_SECRET` en los metadatos; sin él, o si no
+coincide, el servicio contesta `UNAUTHENTICATED`. Va sin TLS porque no sale de la red interna.
+
+**Tiempo límite y errores.** Cada llamada gRPC tiene tiempo límite (5 s; `GRPC_TIMEOUT_SECONDS`), y si en 1 s no
+hay conexión, el servicio se da por caído. Los errores gRPC se pasan a HTTP en un solo sitio
+(`ingestion/client.py`):
+
+| gRPC | HTTP | Cuándo |
+|---|---|---|
+| `INVALID_ARGUMENT` | 400 | fuente, clave o id no válidos |
+| `NOT_FOUND` | 404 | no existe esa ejecución |
+| `ABORTED` | 409 | la fuente ya se está actualizando |
+| `FAILED_PRECONDITION` | 503 `source_paused` | fuente en pausa por el circuit breaker, con `Retry-After` |
+| `UNAVAILABLE` o sin conexión | 503 `ingestion_unavailable` | el servicio de ingesta está caído |
+| `DEADLINE_EXCEEDED` | 504 | conectado, pero no ha contestado a tiempo |
+
+**Progreso en directo.** `GET /etl/{source}/runs/{id}/events` abre `WatchRun` y reenvía cada mensaje al
+navegador como evento del servidor (SSE). En Administración, Fuentes, al pulsar «Actualizar ahora» sale una barra
+con el paso en el que va (descargando, guardando, acabada) y cuántos datos lleva. nginx no guarda esos eventos
+en búfer, para que lleguen al momento.
+
+**Si se cae el servicio de ingesta,** la web sigue funcionando con lo guardado. `/history` y `/results` se piden
+por gRPC, pero si el servicio no está (o no contesta a tiempo) la API hace la misma lectura directamente en
+MongoDB, con el mismo código (`ingestion/reads.py`), así que la respuesta es igual. La cabecera `X-Served-By` dice
+quién ha contestado: `ingestion` o `mongodb`. Con el servicio caído tardan 1 s más, lo que se espera a la conexión.
+El respaldo es solo para eso: un secreto mal puesto da error, no se tapa. Lo que sí deja de ir es
+«Actualizar ahora» y `/runs/{id}` (503). `/health` lo dice en `ingestion.status` (`unavailable`) y pone el
+estado general en `degraded`. Ver el escenario de fallo, más abajo.
 
 ## El tiempo: Open-Meteo
 
@@ -308,7 +370,29 @@ Para medir sin caché, pon `CACHE_ENABLED=false` en `.env`, ejecuta `docker comp
 
 Para guardar los resultados, añade `--csv resultados/<nombre>`: quedan en `loadtest/resultados/`.
 
-**Resultados** (20 de diciembre de 2026, en un portátil con Docker Desktop, 60 s cada pasada, 0 % de errores en
+**Con y sin gRPC.** Para medir lo que cuesta el salto de gRPC, `grpc.py` pide la misma lectura,
+`/etl/{fuente}/history?limit=1`, de las dos maneras: con gRPC (API → servicio de ingesta → MongoDB) y sin él
+(API → MongoDB). Necesita el administrador del `.env` y alguna fuente ya actualizada:
+
+```powershell
+docker compose --profile load run --rm locust -f grpc.py -u 10 -r 10 -t 25s --only-summary --csv resultados/con-grpc-10
+```
+
+Para medir sin gRPC, pon `INGESTION_READS=false` en `.env`, ejecuta `docker compose up -d api` y repite con
+`--csv resultados/sin-grpc-10`. Luego vuelve a ponerlo a `true`.
+
+Resultado (21 de diciembre de 2026, 10 usuarios, dos pasadas de 25 s de cada tipo en orden inverso, unas 450
+lecturas por pasada, 0 % de errores). En `loadtest/resultados/` está la segunda:
+
+| Lectura | Mediana | Media | p95 |
+|---|---|---|---|
+| Con gRPC | 8 y 8 ms | 10,0 y 8,8 ms | 17 y 14 ms |
+| Sin gRPC | 6 y 6 ms | 6,6 y 7,3 ms | 9 y 13 ms |
+
+El salto de gRPC cuesta unos 2 ms en la mediana. El p95 varía más de una pasada a otra (entre 1 y 8 ms más con
+gRPC). Es poco para lo que da a cambio: la ingesta se puede parar, desplegar o escalar por separado.
+
+**Resultados de la caché** (20 de diciembre de 2026, en un portátil con Docker Desktop, 60 s cada pasada, 0 % de errores en
 todas). Cada usuario consulta `overview`, `regions/compare` y `snow-vs-open-slopes` (3:2:1), con 0,3 a 0,7 s
 entre una petición y la siguiente. Latencias en ms, de todas las peticiones juntas:
 
@@ -324,6 +408,20 @@ tiempo y gente de las 12 estaciones. Con la caché de Redis (60 s) baja a 3 y 5 
 casi no cambian porque las marca el ritmo de los usuarios simulados, no la API: con estas cargas no se satura.
 
 ## Escenario de fallo para la demo
+
+**Se cae el servicio de ingesta (gRPC).** Abre Administración > Estado y páralo:
+
+```powershell
+docker compose stop etl
+```
+
+Todo lo guardado se sigue viendo (mapa, estaciones, carburantes, historial de ejecuciones). En Estado, la
+ingesta sale como no disponible y el estado general, `degraded`. «Actualizar ahora» da 503 al momento, con el
+mensaje de que el servicio no está disponible. Para recuperarlo:
+
+```powershell
+docker compose start etl
+```
 
 **Se cae una fuente.** Con la DGT inaccesible, su ETL falla y lo apunta; la web sigue enseñando las últimas
 incidencias, con su hora, y en Administración, Fuentes y Estado sale en rojo. Para probarlo, pon

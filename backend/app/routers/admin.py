@@ -87,7 +87,8 @@ async def health(request: Request, response: Response):
     """Estado de la base de datos (cada nodo) y de Redis. Da 503 si la base de datos no responde.
 
     `sources` dice cuándo se actualizó cada fuente externa. Si una falla, se siguen viendo sus últimos datos.
-    Con un nodo caído el estado es `degraded`, pero la plataforma sigue funcionando.
+    `ingestion`: si contesta el servicio de ingesta (gRPC). Caído, no se pueden lanzar ETL a mano, pero todo lo
+    guardado se sigue viendo. Con un nodo o la ingesta caídos el estado es `degraded`, pero la plataforma funciona.
     """
     state = request.app.state
     database: dict = {"status": "down", "primary": None, "nodes": []}
@@ -112,8 +113,10 @@ async def health(request: Request, response: Response):
         cache = "ok"
     except (RedisError, TimeoutError):
         cache = "down"
+    ingestion = "ok" if await state.ingestion.ready(1.0) else "unavailable"
     if database["status"] == "down":
         response.status_code, overall = 503, "down"
     else:
-        overall = "ok" if database["status"] == cache == "ok" else "degraded"
-    return {"status": overall, "database": database, "cache": {"status": cache}, "sources": sources}
+        overall = "ok" if database["status"] == cache == "ok" and ingestion == "ok" else "degraded"
+    return {"status": overall, "database": database, "cache": {"status": cache},
+            "ingestion": {"status": ingestion, "protocol": "gRPC"}, "sources": sources}

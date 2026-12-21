@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { NavLink, Navigate, useParams } from 'react-router-dom'
-import { api } from '../api.js'
+import { api, events } from '../api.js'
 import { UsageChart } from '../components/charts.jsx'
 import { Dialog, ErrorNotice, Field, LightIcon, Load, Pager, Segmented, Select, fieldErrors } from '../components/ui.jsx'
 import { dec, moment, num } from '../format.js'
@@ -199,6 +199,20 @@ const FEEDS = {
   carburantes: ['Carburantes: Ministerio', 'Precios de las gasolineras de Aragón y Cataluña. Cada 6 horas.'],
 }
 
+/** El progreso de una ejecucion: tres pasos (descargar, guardar, acabar) y lo que lleva traido y guardado. */
+function RunProgress({ progress: p }) {
+  const done = p.status !== 'running'
+  const step = done ? 3 : p.fetched == null ? 1 : 2
+  return (
+    <div className={`run-progress${p.status === 'error' ? ' warn' : ''}`} role="status" aria-live="polite">
+      <span className="bar" aria-hidden="true"><i style={{ width: `${(step / 3) * 100}%` }} /></span>
+      <span><strong>{p.status === 'ok' ? 'Acabada' : p.status === 'error' ? 'Ha fallado' : 'En marcha'}</strong>
+        {p.message && p.status !== 'ok' && ` · ${p.message}`}
+        {p.fetched != null && ` · ${num(p.fetched)} traídos`}{done && p.status === 'ok' && ` · ${num(p.saved)} guardados`}</span>
+    </div>
+  )
+}
+
 function Sources() {
   const [feed, setFeed] = useState('meteo')
   const [page, setPage] = useState(1)
@@ -206,21 +220,24 @@ function Sources() {
   const [error, setError] = useState(null)
   const state = useApi(`/etl/${feed}/history?page=${page}&limit=10`)
   const pick = (value) => { setFeed(value); setPage(1); setError(null) }
-  // La API contesta al momento (202) y el ETL sigue solo: se mira cada 2 s hasta que acaba.
+  const [progress, setProgress] = useState(null)
+  // La API contesta al momento (202) y el ETL sigue en el servicio de ingesta: su progreso llega en directo
+  // (WatchRun por gRPC, pasado a eventos del servidor).
   const update = async () => {
     setBusy(true)
     setError(null)
+    setProgress({ message: 'Empezando…', status: 'running' })
     try {
-      const { run_id: id } = await api(`/etl/${feed}/run`, { method: 'POST' })
+      const { run_id: id } = await api(`/etl/${feed}/run`, { method: 'POST', headers: { 'Idempotency-Key': crypto.randomUUID() } })
       setPage(1)
       state.reload()
-      for (let i = 0; i < 90; i += 1) {
-        await new Promise((done) => { setTimeout(done, 2000) })
-        const { last_run: last } = await api(`/etl/${feed}/results?limit=1`)
-        if (last?._id !== id || last.status !== 'running') break
-      }
+      await events(`/etl/${feed}/runs/${id}/events`, (name, data) => {
+        if (name === 'progress') setProgress(data)
+        else setProgress({ status: 'error', message: data.message })
+      })
     } catch (failed) {
       setError(failed)
+      setProgress(null)
     }
     setBusy(false)
     state.reload()
@@ -234,6 +251,7 @@ function Sources() {
       </div>
       <p className="prose">{FEEDS[feed][1]} Se actualiza sola. Si falla, la web sigue enseñando los últimos datos buenos.</p>
       <ErrorNotice error={error} />
+      {progress && <RunProgress progress={progress} />}
       <Load state={state}>{(data) => (data.items.length === 0 ? <p className="notice">Todavía no se ha actualizado nunca.</p> : (
         <>
           <div className="scroll"><table>
@@ -355,6 +373,15 @@ function Health() {
           })}</tbody>
         </table></div>
       </section>
+      {health.ingestion && (
+        <section>
+          <h2>Servicio de ingesta</h2>
+          <p className="prose">Ejecuta los ETL. La API le habla por gRPC.</p>
+          <p className="light">{health.ingestion.status === 'ok'
+            ? <><LightIcon color="green" />Funciona</>
+            : <><LightIcon color="yellow" />Caído: la web enseña los datos guardados, pero no se pueden actualizar a mano</>}</p>
+        </section>
+      )}
       <section>
         <h2>Caché</h2>
         <p className="light"><LightIcon color={cacheOk ? 'green' : 'yellow'} />{cacheOk ? 'Redis funciona' : 'Redis está caído: la web funciona igual, pero más lenta'}</p>
