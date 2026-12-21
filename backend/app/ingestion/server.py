@@ -17,8 +17,8 @@ from pymongo.errors import DuplicateKeyError, PyMongoError
 from .. import etl
 from ..config import get_settings
 from ..errors import ApiError
-from ..logs import event
-from . import SECRET_HEADER
+from ..logs import event, request_id_var
+from . import REQUEST_ID_HEADER, SECRET_HEADER
 from .reads import results_page, runs_page, to_run
 
 WATCH_EVERY = 0.25  # cada cuanto se mira la ejecucion para mandar el progreso
@@ -34,11 +34,15 @@ def to_event(doc: dict) -> pb.RunEvent:
 
 
 async def _check_secret(context) -> None:
-    """Sin el secreto compartido (o si el servicio no tiene ninguno configurado) no se atiende nada."""
+    """Sin el secreto compartido (o si el servicio no tiene ninguno configurado) no se atiende nada.
+
+    Tambien apunta el request_id de la API: lo llevan todos los logs de esta llamada y del ETL que lance."""
     expected = get_settings().ingestion_secret
-    sent = dict(context.invocation_metadata() or ()).get(SECRET_HEADER, "")
+    metadata = dict(context.invocation_metadata() or ())
+    sent = metadata.get(SECRET_HEADER, "")
     if not expected or not hmac.compare_digest(sent.encode(), expected.encode()):
         await context.abort(grpc.StatusCode.UNAUTHENTICATED, "Falta el secreto del servicio de ingesta o no es valido.")
+    request_id_var.set(metadata.get(REQUEST_ID_HEADER) or None)
 
 
 class Ingestion(rpc.IngestionServicer):

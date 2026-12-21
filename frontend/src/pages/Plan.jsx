@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { CitySelect, useCar } from '../components/car.jsx'
-import { Bar, Load, Segmented } from '../components/ui.jsx'
+import { Bar, Freshness, Load, Segmented } from '../components/ui.jsx'
 import { EXPECTED, dec, duration, isoDay, longDay, num } from '../format.js'
 import { useApi, useSources, useTitle } from '../hooks.jsx'
 
@@ -87,6 +87,7 @@ function Results({ data }) {
       <p className="small muted" style={{ marginTop: '1rem' }}>
         {has('afluencia') ? 'La gente se calcula con lo habitual en cada estación y con los festivos.' : 'Fines de semana y festivos puntúan menos, porque suele haber más gente.'}{data.open_known && ' Las pistas abiertas son las de hoy, según LiftRadar.'} Nieve y tiempo: Open-Meteo.{data.items.some((i) => i.trip.estimated) && ' Las distancias son aproximadas.'}
       </p>
+      <Freshness sources={data.sources} />
     </>
   )
 }

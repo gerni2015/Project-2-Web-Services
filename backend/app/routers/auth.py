@@ -6,15 +6,16 @@ from pymongo.errors import DuplicateKeyError
 
 from ..cache import check_rate
 from ..config import get_settings
-from ..errors import ApiError, errors
+from ..errors import ApiError, errors, example
 from ..logs import event
-from ..schemas import LoginIn, RefreshIn, RegisterIn, TokensOut, UserOut
+from ..schemas import TOKENS_EXAMPLE, USER_EXAMPLE, LoginIn, RefreshIn, RegisterIn, TokensOut, UserOut
 from ..security import Db, OptionalUser, decode, hash_password, issue_tokens, verify_password
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
-@router.post("/register", status_code=201, response_model=UserOut, responses=errors(400, 403, 409))
+@router.post("/register", status_code=201, response_model=UserOut,
+             responses=example(USER_EXAMPLE, 400, 403, 409, status=201))
 async def register(body: RegisterIn, db: Db, caller: OptionalUser):
     """Crea una cuenta. El rol es `user`; solo un admin puede crear otro admin."""
     if body.role == "admin" and (caller is None or caller["role"] != "admin"):
@@ -29,7 +30,7 @@ async def register(body: RegisterIn, db: Db, caller: OptionalUser):
     return UserOut.of(doc)
 
 
-@router.post("/login", response_model=TokensOut, responses=errors(400, 401, 429))
+@router.post("/login", response_model=TokensOut, responses=example(TOKENS_EXAMPLE, 400, 401, 429))
 async def login(body: LoginIn, db: Db, request: Request):
     """Devuelve los tokens. El error es el mismo si falla el email o la clave."""
     await check_rate(request.app.state.redis, f"login:{body.email}", get_settings().login_limit_per_minute)
@@ -41,7 +42,7 @@ async def login(body: LoginIn, db: Db, request: Request):
     return await issue_tokens(db, user)
 
 
-@router.post("/refresh", response_model=TokensOut, responses=errors(400, 401))
+@router.post("/refresh", response_model=TokensOut, responses=example(TOKENS_EXAMPLE, 400, 401))
 async def refresh(body: RefreshIn, db: Db):
     """Cambia un refresh token por tokens nuevos. Cada refresh token vale una sola vez."""
     claims = decode(body.refresh_token, "refresh")

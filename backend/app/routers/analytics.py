@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from .. import analytics as a
 from .. import traffic, trips
 from ..cache import cached
-from ..errors import ApiError, errors
+from ..errors import ApiError, example
 from ..resorts import CITIES, REGIONS
 from ..routing import road_route
 from ..schemas import City, Fuel, LineIn, Liquid, RouteIn
@@ -18,10 +18,6 @@ public = APIRouter(tags=["resorts"])
 router = APIRouter(prefix="/analytics", tags=["analytics"], dependencies=[Depends(visitor)])
 Region = StrEnum("Region", {k: k for k in REGIONS})
 MAX_ROUTE_KM = 900
-
-
-def example(body: dict, *codes: int) -> dict:
-    return {200: {"content": {"application/json": {"example": body}}}, **errors(*codes)}
 
 
 async def find_resort(resort_id: str, db: Db) -> dict:
@@ -49,13 +45,15 @@ Resort = Annotated[dict, Depends(find_resort)]
 Range = Annotated[tuple[date, date], Depends(date_range)]
 
 
-@public.get("/resorts")
+@public.get("/resorts", responses=example({"items": [
+    {"id": "cerler", "name": "Cerler", "short": "Cerler", "region": "aragon", "lat": 42.565, "lon": 0.55,
+     "base_m": 1500, "top_m": 2630, "access": [42.588, 0.538]}]}))
 async def list_resorts(db: Db):
     """Estaciones de oeste a este. No hace falta iniciar sesión."""
     return {"items": [a.public_resort(r) async for r in db.resorts.find().sort("lon", 1)]}
 
 
-@public.get("/cities")
+@public.get("/cities", responses=example({"items": [{"id": "lleida", "name": "Lleida", "lat": 41.62, "lon": 0.62}]}))
 async def list_cities():
     """Ciudades de salida que admiten la ruta, el planificador y los carburantes."""
     return {"items": [{"id": k, "name": v[0], "lat": v[1], "lon": v[2]} for k, v in CITIES.items()]}
@@ -124,6 +122,8 @@ async def resort_best_day(request: Request, db: Db, resort: Resort, days: Annota
 _INCIDENT = {"id": "sct-153440", "sources": ["sct"], "road": "C-28", "km": 23.5, "place": None, "type": "nieve",
              "important": True, "description": "Neu: Obligatori cadenes (Port de la bonaigua)", "severity": 3,
              "lat": 42.66, "lon": 0.99, "started_at": "2026-12-20T09:16:00Z"}
+_SNOW_SOURCES = [{"source": "pistas", "updated_at": "2026-12-20T12:40:00Z", "age_hours": 6.1, "stale": False},
+                 {"source": "meteo", "updated_at": "2026-12-20T18:06:00Z", "age_hours": 0.7, "stale": False}]
 _TRAFFIC_SOURCES = [{"source": "dgt", "updated_at": "2026-12-20T18:45:00Z", "age_hours": 0.1, "stale": False},
                     {"source": "sct", "updated_at": "2026-12-20T18:45:00Z", "age_hours": 0.1, "stale": False}]
 
@@ -165,7 +165,8 @@ async def snow_vs_traffic(request: Request, db: Db, resort: Resort, period: Rang
 
 @router.get("/snow-vs-open-slopes", responses=example(
     {"correlation": 0.86, "paired_days": 31, "missing": {"meteo": [], "pistas": []}, "series": [
-        {"date": "2026-12-14", "snow_depth_cm": 62, "snowfall_cm": 0.0, "slopes_open_pct": 64.2}]},
+        {"date": "2026-12-14", "snow_depth_cm": 62, "snowfall_cm": 0.0, "slopes_open_pct": 64.2}],
+     "sources": _SNOW_SOURCES},
     400, 404, 429))
 async def snow_vs_open_slopes(request: Request, db: Db, resort: Resort, period: Range):
     """¿Más nieve significa más pistas abiertas? **Cruza meteo y pistas**, día a día.
@@ -195,7 +196,8 @@ async def crowds_vs_snow(request: Request, db: Db, period: Range, region: Region
 @router.get("/regions/compare", responses=example(
     {"regions": [{"region": "aragon", "name": "Aragón", "resorts": 3, "avg_slopes_open_pct": 51.3,
                   "avg_snow_depth_cm": 58.0, "snowfall_per_resort_cm": 74.2, "avg_crowd_level": 1.8,
-                  "coverage_pct": {"pistas": 100, "meteo": 100, "afluencia": 97}}]}, 400, 429))
+                  "coverage_pct": {"pistas": 100, "meteo": 100, "afluencia": 97}}],
+     "sources": _SNOW_SOURCES}, 400, 429))
 async def regions_compare(request: Request, db: Db, period: Range):
     """Aragón, Catalunya y Andorra en un periodo. **Cruza pistas, meteo y afluencia.**
 
@@ -244,7 +246,7 @@ async def fuel_on_the_way(request: Request, db: Db, resort: Resort, origin: City
     {"priority": "snow", "items": [{"resort": {"id": "la-molina", "name": "La Molina"}, "date": "2026-12-19", "score": 74,
                                     "parts": {"snow": 68, "wind": 95, "crowd": 50, "near": 80},
                                     "trip": {"km": 190, "minutes": 165, "estimated": False}}],
-     "excluded": [{"resort": {"id": "port-aine"}, "reason": "Está cerrada"}]}, 400, 429))
+     "excluded": [{"resort": {"id": "port-aine"}, "reason": "Está cerrada"}], "sources": _SNOW_SOURCES}, 400, 429))
 async def plan(
     request: Request, db: Db, origin: City = City.lleida,
     start: Annotated[date | None, Query(alias="from", description="Primer día posible. Por defecto, hoy.")] = None,

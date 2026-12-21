@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { CrowdChart } from '../components/charts.jsx'
-import { Bar, Field, Load, Segmented } from '../components/ui.jsx'
+import { Bar, Field, Freshness, Load, Segmented } from '../components/ui.jsx'
 import { REGIONS, dec, isoDay, litre, num } from '../format.js'
 import { useApi, useSources, useTitle } from '../hooks.jsx'
 
@@ -31,7 +31,7 @@ export default function Compare() {
         <Field label="Hasta" type="date" value={to} min={from} max={isoDay()} onChange={(e) => setTo(e.target.value)} />
       </div>
       {!valid && <p className="notice bad" role="alert">Elige una fecha inicial anterior a la final.</p>}
-      <Load state={regions}>{(data) => (
+      <Load state={regions}>{(data) => (<>
         <div className="compare">{METRICS.filter((m) => has(m[5])).map(([key, title, unit, fixed, note, source]) => {
           const max = fixed ?? Math.max(...data.regions.map((r) => r[key] ?? 0), 1)
           const gaps = data.regions.filter((r) => r.coverage_pct[source] < 90)
@@ -46,7 +46,8 @@ export default function Compare() {
             </div>
           )
         })}</div>
-      )}</Load>
+        <Freshness sources={data.sources} />
+      </>)}</Load>
       {has('afluencia') && <section>
         <h2>¿Se llena más después de nevar?</h2>
         <p className="prose muted">Gente que hubo cada día, según lo que nevó el día anterior.</p>

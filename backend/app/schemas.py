@@ -33,7 +33,7 @@ class LoginIn(Body):
 
 
 class RefreshIn(Body):
-    refresh_token: str = Field(max_length=2000)
+    refresh_token: str = Field(max_length=2000, examples=["eyJhbGciOiJIUzI1NiJ9.eyJ0eXBlIjoicmVmcmVzaCJ9.firma"])
 
 
 class TokensOut(BaseModel):
@@ -93,7 +93,7 @@ class UserUpdate(Body):
 
 
 class RoleIn(Body):
-    role: Role
+    role: Role = Field(examples=["admin"])
 
 
 def pick_car(car: dict | None) -> dict | None:
@@ -114,6 +114,14 @@ class UserOut(BaseModel):
         return cls(id=str(doc["_id"]), **{k: doc[k] for k in ("email", "name", "role", "favorites", "created_at")},
                    # Las cuentas antiguas guardaban tambien consumo, deposito y personas: se ignoran.
                    car=pick_car(doc.get("car")))
+
+
+# Ejemplos para OpenAPI
+USER_EXAMPLE = {"id": "6b2990f876895d6b1e5da66a", "email": "ana@example.com", "name": "Ana", "role": "user",
+                "favorites": ["cerler"], "car": {"city": "lleida", "fuel": "diesel"}, "created_at": "2026-12-20T18:00:00Z"}
+TOKENS_EXAMPLE = {"access_token": "eyJhbGciOiJIUzI1NiJ9.eyJ0eXBlIjoiYWNjZXNzIn0.firma",
+                  "refresh_token": "eyJhbGciOiJIUzI1NiJ9.eyJ0eXBlIjoicmVmcmVzaCJ9.firma", "token_type": "bearer",
+                  "expires_in": 900, "role": "user", "user_id": "6b2990f876895d6b1e5da66a"}
 
 
 class UserPage(BaseModel):

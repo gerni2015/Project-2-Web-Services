@@ -147,7 +147,7 @@ function DeleteUser({ user, onClose }) {
 }
 
 /* --- Datos guardados --- */
-const COLLECTIONS = [['resort_status', 'Pistas'], ['weather_daily', 'Nieve y tiempo'], ['crowds', 'Gente'], ['fuel_prices', 'Gasolina'], ['resorts', 'Estaciones']]
+const COLLECTIONS = [['resort_status', 'Pistas'], ['weather_daily', 'Nieve y tiempo'], ['crowds', 'Gente'], ['fuel_prices', 'Gasolina'], ['charging_points', 'Cargadores'], ['traffic_incidents', 'Tráfico'], ['resorts', 'Estaciones']]
 
 function cell(value) {
   if (value == null) return ''
@@ -161,7 +161,7 @@ function RawData() {
   const [resort, setResort] = useState('')
   const [page, setPage] = useState(1)
   const resorts = useApi('/resorts')
-  const byResort = name !== 'fuel_prices'
+  const byResort = !['fuel_prices', 'charging_points'].includes(name)
   const state = useApi(`/admin/data/${name}?page=${page}&limit=20${byResort && resort ? `&resort_id=${resort}` : ''}`)
   const change = (set) => (value) => { set(value); setPage(1) }
   return (
