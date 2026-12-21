@@ -10,7 +10,7 @@ from ..cache import cached
 from ..errors import ApiError, errors
 from ..resorts import CITIES, REGIONS
 from ..routing import road_route
-from ..schemas import City, Fuel, LineIn, RouteIn
+from ..schemas import City, Fuel, LineIn, Liquid, RouteIn
 from ..scoring import haversine_km
 from ..security import Db, visitor
 
@@ -57,7 +57,7 @@ async def list_resorts(db: Db):
 
 @public.get("/cities")
 async def list_cities():
-    """Ciudades de salida que admite `trip-cost`."""
+    """Ciudades de salida que admiten la ruta, el planificador y los carburantes."""
     return {"items": [{"id": k, "name": v[0], "lat": v[1], "lon": v[2]} for k, v in CITIES.items()]}
 
 
@@ -204,75 +204,66 @@ async def regions_compare(request: Request, db: Db, period: Range):
     return await cached(request, lambda: a.compare_regions(db, *period))
 
 
-@router.get("/trip-cost", responses=example(
-    {"distance": {"one_way_km": 172, "round_trip_km": 344, "estimated": True}, "litres": 22.4,
-     "avg_price_per_litre": 1.58, "total_eur": 35.39, "per_person_eur": 17.7, "missing": [],
-     "cheapest": [{"brand": "Gasolinera de ejemplo 6", "town": "Sort", "price": 1.46, "distance_km": 33.1}]},
-    400, 404, 429))
-async def trip_cost(
-    request: Request, db: Db, resort: Resort, origin: City = City.lleida,
-    fuel: Fuel = "diesel",
-    consumption: Annotated[float, Query(ge=2, le=30, description="Litros cada 100 km.")] = 6.5,
-    people: Annotated[int, Query(ge=1, le=9)] = 1,
-    km: Annotated[float | None, Query(gt=0, le=2000, description="Km de ida, si los sabes.")] = None,
-):
-    """Gasolina de ida y vuelta. **Cruza carburantes, pistas y la posición de la estación.**
-
-    Usa el precio medio a menos de 50 km de la estación. Sin `km`, la distancia es la de la
-    ruta por carretera (con `estimated: true`, línea recta por 1,4). No incluye peajes.
-    """
-    return await cached(request, lambda: a.trip_cost(db, resort, origin.value, fuel, consumption, people, km))
-
-
 @router.get("/fuel/stations", responses=example(
     {"fuel": "diesel", "total": 18, "items": [{"id": "demo-5", "brand": "Gasolinera de ejemplo 6", "town": "Sabiñánigo",
                                                "price": 1.489, "lat": 42.52, "lon": -0.36}]}, 400, 429))
-async def fuel_stations(request: Request, db: Db, fuel: Fuel = "diesel",
+async def fuel_stations(request: Request, db: Db, fuel: Liquid = "diesel",
                         limit: Annotated[int, Query(ge=1, le=500)] = 300):
     """Gasolineras del Pirineo de Aragón y Catalunya, de más barata a más cara. Para el mapa."""
     return await cached(request, lambda: trips.mountain_stations(db, fuel, limit))
 
 
+@router.get("/chargers", responses=example(
+    {"min_kw": 0, "total": 412, "items": [{"id": "2024000415", "name": "HU-Jaca-003", "operator": "Iberdrola Clientes S.A.U",
+                                           "town": "Jaca", "max_kw": 150, "points": 4, "connectors": ["CCS", "CHAdeMO"],
+                                           "hours": "24 h", "lat": 42.57, "lon": -0.55}]}, 400, 429))
+async def chargers(request: Request, db: Db, min_kw: Annotated[int, Query(ge=0, le=400, description="Potencia mínima.")] = 0,
+                   limit: Annotated[int, Query(ge=1, le=1000)] = 500):
+    """Puntos de recarga eléctrica del Pirineo de Aragón y Catalunya, de más a menos potencia. Para el mapa.
+
+    `max_kw` es la potencia del mejor conector; 50 kW o más es una carga rápida. No hay precios: la fuente no los da.
+    """
+    return await cached(request, lambda: trips.mountain_chargers(db, min_kw, limit))
+
+
 @router.get("/fuel/on-the-way", responses=example(
-    {"avg_price": 1.552, "cheapest": "demo-9", "price_date": "2026-12-16", "stations": [
+    {"avg_price": 1.552, "cheapest": "demo-9", "recommended": "demo-9", "price_date": "2026-12-16", "stations": [
         {"id": "demo-9", "town": "Barbastro", "price": 1.452, "km": 70, "detour_km": 12}],
      "history": [{"date": "2026-12-16", "avg": 1.552, "min": 1.452}]}, 400, 404, 429))
 async def fuel_on_the_way(request: Request, db: Db, resort: Resort, origin: City = City.lleida, fuel: Fuel = "diesel"):
-    """Gasolineras entre una ciudad y una estación, y cómo ha ido el precio en 30 días.
-    **Cruza carburantes y la posición de la estación.**
+    """Gasolineras entre una ciudad y una estación, y cómo ha ido el precio en 30 días; con `fuel=electric`,
+    los puntos de recarga (sin precio ni historia). **Cruza carburantes o recarga con la posición de la estación.**
 
     `km` es a qué altura de la ruta está; `detour_km`, lo que obliga a desviarse entre ida y vuelta.
+    `recommended` es donde conviene parar (ver `POST /analytics/route`).
     """
     return await cached(request, lambda: trips.fuel_on_the_way(db, resort, origin.value, fuel))
 
 
 @router.get("/plan", responses=example(
     {"priority": "snow", "items": [{"resort": {"id": "la-molina", "name": "La Molina"}, "date": "2026-12-19", "score": 74,
-                                    "parts": {"snow": 68, "wind": 95, "crowd": 50, "price": 80},
-                                    "trip": {"km": 190, "per_person_eur": 19.3}}],
+                                    "parts": {"snow": 68, "wind": 95, "crowd": 50, "near": 80},
+                                    "trip": {"km": 190, "minutes": 165, "estimated": False}}],
      "excluded": [{"resort": {"id": "port-aine"}, "reason": "Está cerrada"}]}, 400, 429))
 async def plan(
     request: Request, db: Db, origin: City = City.lleida,
     start: Annotated[date | None, Query(alias="from", description="Primer día posible. Por defecto, hoy.")] = None,
     end: Annotated[date | None, Query(alias="to", description="Último día posible. Por defecto, 6 días después.")] = None,
-    priority: Annotated[Literal["balanced", "snow", "calm", "price"], Query(
-        description="Qué importa más: todo, la nieve, que haya poca gente o gastar poco.")] = "balanced",
-    fuel: Fuel = "diesel", consumption: Annotated[float, Query(ge=2, le=30)] = 6.5,
-    people: Annotated[int, Query(ge=1, le=9)] = 1,
+    priority: Annotated[Literal["balanced", "snow", "calm", "near"], Query(
+        description="Qué importa más: todo, la nieve, que haya poca gente o ir cerca.")] = "balanced",
 ):
-    """A dónde ir y qué día. **Cruza meteo, pistas, afluencia, carburantes y distancia.**
+    """A dónde ir y qué día. **Cruza meteo, pistas, afluencia y distancia por carretera.**
 
     De cada estación se queda el mejor día. `parts` va de 0 a 100: nieve, poco viento, poca gente
-    y viaje barato. `excluded` dice qué estaciones no entran y por qué.
+    y cerca (100 la más cercana, 0 la más lejana). `excluded` dice qué estaciones no entran y por qué.
     Sin datos de pistas de ninguna estación, `open_known` es `false` y entran todas: hay que comprobar si abren.
-    Sin precios de carburante, "barato" es "cerca": `price_from` pasa de `cost` a `distance`.
     """
     now = a.today()
     start = start or now
     end = end or min(start + timedelta(days=6), now + timedelta(days=9))
     if not now <= start <= end <= now + timedelta(days=9):
         raise ApiError(400, "invalid_range", "Elige días entre hoy y dentro de 9 días.")
-    return await cached(request, lambda: trips.plan(db, origin.value, start, end, priority, fuel, consumption, people))
+    return await cached(request, lambda: trips.plan(db, origin.value, start, end, priority))
 
 
 async def _ends(body: RouteIn | LineIn, db) -> tuple[dict, dict]:
@@ -291,33 +282,32 @@ async def _ends(body: RouteIn | LineIn, db) -> tuple[dict, dict]:
 
 @router.post("/route", responses=example(
     {"route": {"km": 151, "minutes": 130, "estimated": True, "points": [[41.62, 0.62], [42.59, 0.54]]},
-     "trip": {"total_eur": 29.4, "per_person_eur": 14.7},
-     "stop": {"status": "stop", "range_km": 115, "options": [
-         {"town": "Graus", "price": 1.46, "km": 90, "detour_km": 8, "litres": 17.6, "pay_eur": 25.7, "saving_eur": 1.9}]},
+     "fuel": "diesel",
+     "stop": {"status": "stop", "options": [{"id": "4512", "town": "Graus", "price": 1.46, "km": 90, "detour_km": 4}]},
      "stations": [{"id": "4512", "brand": "REPSOL", "town": "Graus", "price": 1.46, "km": 90, "detour_km": 8,
                    "lat": 42.19, "lon": 0.34}]},
     400, 404, 429))
 async def route(body: RouteIn, db: Db):
-    """Tu ruta, los avisos de tráfico por el camino y dónde repostar. **Cruza carburantes, tráfico, posición, pistas,
-    meteo y afluencia.**
+    """Tu ruta, los avisos de tráfico por el camino y dónde repostar o cargar. **Cruza carburantes o recarga, tráfico,
+    posición, pistas, meteo y afluencia.**
 
     `traffic.items`: incidencias activas a menos de 1 km de la ruta (DGT y SCT), primero cortes y nieve, con
     `route_km`, el km de la ruta en que te las encuentras. Sin ruta real (`route.estimated`), `traffic.checked` es false.
 
     Es un POST para que tu posición no quede en direcciones ni en logs; tampoco se guarda en caché.
-    `stations`: todas las gasolineras con precio a menos de 5 km del camino, por km de la ruta.
-    `stop.status`: `not_needed` te llega para ir y volver; `stop` hay que parar (la primera opción es la
-    mejor); `urgent` vas muy justo y toca parar en la primera; `no_station` no hay ninguna a tu alcance.
+    `stations`: las gasolineras con precio (o, con `fuel=electric`, los puntos de recarga) a menos de 5 km del
+    camino, por km de la ruta. `stop.options`: las tres mejores paradas, la primera es la recomendada.
+    Gasolina: la más barata con menos de 5 km de desvío. Eléctrico: el cargador rápido (50 kW o más) que menos
+    te desvía o, si no hay, el más potente. `stop.status` es `no_station` si no hay ninguna. No calcula el gasto.
     """
     resort, origin = await _ends(body, db)
-    car = body.model_dump(include={"fuel", "consumption", "tank", "level_pct", "people"})
-    return await trips.plan_route(db, resort, origin, car)
+    return await trips.plan_route(db, resort, origin, body.fuel)
 
 
 @router.post("/route/line", responses=example(
     {"km": 166, "minutes": 158, "estimated": False, "points": [[41.62, 0.62], [42.19, 0.34], [42.588, 0.538]]}, 400, 404, 429))
 async def route_line(body: LineIn, db: Db):
-    """El camino por carretera parando en una gasolinera, para dibujarlo en el mapa."""
+    """El camino por carretera parando en una gasolinera o un cargador, para dibujarlo en el mapa."""
     resort, origin = await _ends(body, db)
     if haversine_km(body.via.lat, body.via.lon, resort["lat"], resort["lon"]) > MAX_ROUTE_KM:
         raise ApiError(400, "too_far", "Esa parada está demasiado lejos.")

@@ -9,7 +9,7 @@ from app.route import simplify
 
 REAL = httpx.AsyncClient
 GOOD = {"routes": [{"distance": 159400, "duration": 8940, "geometry": {"coordinates": [[0.65, 41.65], [0.4, 42.1], [0.538, 42.588]]}}]}
-BODY = {"resort_id": "cerler", "position": {"lat": 41.6543, "lon": 0.6543}, "level_pct": 100}
+BODY = {"resort_id": "cerler", "position": {"lat": 41.6543, "lon": 0.6543}}
 
 
 @pytest.fixture
@@ -70,7 +70,7 @@ def test_every_city_route_is_saved(api, osrm):
         for resort in RESORTS:
             route = routing.saved()[routing.key((lat, lon), resort["access"])]
             assert route["estimated"] is False and len(route["points"]) > 50
-    assert api.get("/analytics/trip-cost?resort_id=cerler").json()["distance"]["estimated"] is False
+    assert api.post("/analytics/route", json={"resort_id": "cerler", "city": "lleida"}).json()["route"]["estimated"] is False
     assert osrm[0] == []  # sin llamar a nadie
 
 

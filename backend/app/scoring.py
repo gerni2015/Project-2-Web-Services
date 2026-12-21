@@ -80,18 +80,18 @@ def day_score(depth_cm, fresh_48h_cm, wind_kmh, crowd: str) -> dict:
 
 # Cuanto pesa cada cosa en el planificador, segun lo que mas le importe a la persona.
 PLAN_WEIGHTS = {
-    "balanced": {"snow": 45, "wind": 15, "crowd": 15, "price": 25},
-    "snow": {"snow": 65, "wind": 15, "crowd": 10, "price": 10},
-    "calm": {"snow": 30, "wind": 10, "crowd": 50, "price": 10},
-    "price": {"snow": 30, "wind": 10, "crowd": 10, "price": 50},
+    "balanced": {"snow": 45, "wind": 15, "crowd": 15, "near": 25},
+    "snow": {"snow": 65, "wind": 15, "crowd": 10, "near": 10},
+    "calm": {"snow": 30, "wind": 10, "crowd": 50, "near": 10},
+    "near": {"snow": 30, "wind": 10, "crowd": 10, "near": 50},
 }
 
 
-def plan_score(priority: str, depth_cm, fresh_48h_cm, slopes_pct, wind_kmh, crowd_level: float, cheap) -> dict:
+def plan_score(priority: str, depth_cm, fresh_48h_cm, slopes_pct, wind_kmh, crowd_level: float, near) -> dict:
     """Nota de 0 a 100 de ir a una estacion un dia concreto.
 
-    Nieve = espesor (40 %) + pistas abiertas hoy (35 %) + nieve nueva (25 %). `cheap` va de
-    0 (el viaje mas caro de todos) a 1 (el mas barato). Lo que falta no cuenta, ni a favor
+    Nieve = espesor (40 %) + pistas abiertas hoy (35 %) + nieve nueva (25 %). `near` va de
+    0 (la estacion mas lejana de todas) a 1 (la mas cercana). Lo que falta no cuenta, ni a favor
     ni en contra, y sale en `missing`.
     """
     snow = [(w, v) for w, v in ((40, None if depth_cm is None else _clamp(depth_cm / 100)),
@@ -101,7 +101,7 @@ def plan_score(priority: str, depth_cm, fresh_48h_cm, slopes_pct, wind_kmh, crow
         "snow": sum(w * v for w, v in snow) / sum(w for w, _ in snow) if snow else None,
         "wind": None if wind_kmh is None else 1 - _clamp((wind_kmh - 20) / 60),
         "crowd": _clamp((3 - crowd_level) / 2),
-        "price": cheap,
+        "near": near,
     }
     weights = PLAN_WEIGHTS[priority]
     known = {k: v for k, v in values.items() if v is not None}

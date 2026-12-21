@@ -12,6 +12,9 @@ crowds          resort_id, date, level (1 baja, 2 media, 3 alta), updated_at
 fuel_prices     station_id, date, brand, town, region (aragon|catalunya|None),
                 location (GeoJSON), diesel, gas95, gas98 (None = no lo vende), measured_at
                 (hora de la lista del Ministerio), updated_at
+charging_points site_id, name, address, town, province, region (aragon|catalunya), operator, max_kw,
+                points, connectors (tipos, en palabras), hours, location (GeoJSON), last_updated (de la fuente),
+                updated_at (ver etl/recarga.py)
 traffic_incidents  source (dgt|sct), incident_id, road, km, place, type, description, severity (1-5),
                 location (GeoJSON), resorts [{id, km}], started_at, seen_at, active, ended_at
                 (ver etl/trafico.py)
@@ -57,6 +60,8 @@ async def create_indexes(db: AsyncDatabase) -> None:
     await db.fuel_prices.create_index([("station_id", ASCENDING), ("date", DESCENDING)], unique=True)
     await db.fuel_prices.create_index([("location", "2dsphere")])
     await db.fuel_prices.create_index([("date", DESCENDING)])
+    await db.charging_points.create_index("site_id", unique=True)
+    await db.charging_points.create_index([("location", "2dsphere")])
 
     # Trafico: una por incidencia y fuente. Las acabadas se borran solas a los 90 dias.
     await db.traffic_incidents.create_index([("source", ASCENDING), ("incident_id", ASCENDING)], unique=True)

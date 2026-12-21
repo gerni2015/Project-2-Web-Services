@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { api, login } from '../api.js'
-import { CarFields, CitySelect, carBody, carProblem, useCar } from '../components/car.jsx'
+import { CitySelect, FuelSelect, carBody, useCar } from '../components/car.jsx'
 import { Dialog, ErrorNotice, Field, fieldErrors } from '../components/ui.jsx'
 import { useAuth, useTitle } from '../hooks.jsx'
 
@@ -50,7 +50,6 @@ function MyCar() {
   const { user, setUser } = useAuth()
   const [car, setCar] = useCar()
   const save = async () => {
-    if (carProblem(car)) throw new Error(carProblem(car))
     setUser(await api(`/users/${user.id}`, { method: 'PUT', body: { car: carBody(car) } }))
   }
   return (
@@ -58,7 +57,7 @@ function MyCar() {
       <>
         <p className="small muted">Así no tienes que escribirlos cada vez.</p>
         <CitySelect value={car.city} onChange={(e) => setCar({ ...car, city: e.target.value })} />
-        <CarFields car={car} onChange={setCar} />
+        <FuelSelect value={car.fuel} onChange={(e) => setCar({ ...car, fuel: e.target.value })} />
       </>
     )}</Form>
   )

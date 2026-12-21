@@ -3,14 +3,13 @@ from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from .resorts import CITIES, REGIONS
-from .routing import road_route
+from .resorts import REGIONS
 from .scoring import (HOLIDAYS, day_score, days_between, expected_crowd, mean, pearson,
                       traffic_light)
 
 MADRID = ZoneInfo("Europe/Madrid")
 # Horas a partir de las que un dato se considera viejo.
-STALE_HOURS = {"pistas": 24, "meteo": 24, "afluencia": 36, "carburantes": 48}
+STALE_HOURS = {"pistas": 24, "meteo": 24, "afluencia": 36, "carburantes": 48, "recarga": 72}
 WEATHER_FIELDS = ("snow_depth_cm", "snowfall_cm", "temp_min_c", "temp_max_c", "wind_max_kmh")
 
 
@@ -40,7 +39,7 @@ def is_demo(*docs) -> bool:
 
 
 DATA = {"pistas": "resort_status", "meteo": "weather_daily", "afluencia": "crowds", "carburantes": "fuel_prices",
-        "trafico": "traffic_incidents"}
+        "trafico": "traffic_incidents", "recarga": "charging_points"}
 
 
 async def demo_sources(db) -> list[str]:
@@ -232,39 +231,3 @@ async def compare_regions(db, start: date, end: date) -> dict:
         })
     return {"from": start, "to": end, "regions": rows,
             "demo": is_demo(latest, *weather.values(), *status.values(), *crowds.values())}
-
-
-async def trip_cost(db, resort: dict, origin: str, fuel: str, consumption: float, people: int,
-                    km: float | None) -> dict:
-    city, lat, lon = CITIES[origin]
-    route = None if km else await road_route((lat, lon), tuple(resort["access"]))
-    one_way = km or route["km"]
-    latest = await db.fuel_prices.find_one(sort=[("date", -1)])
-    stations = []
-    if latest:
-        cursor = await db.fuel_prices.aggregate([
-            {"$geoNear": {"near": {"type": "Point", "coordinates": [resort["lon"], resort["lat"]]},
-                          "distanceField": "distance_m", "maxDistance": 50_000, "key": "location",
-                          "query": {"date": latest["date"], fuel: {"$ne": None}}}},
-            {"$sort": {fuel: 1}},
-        ])
-        stations = await cursor.to_list()
-    status = (await _latest_status(db, [resort["_id"]])).get(resort["_id"])
-    litres = round(one_way * 2 * consumption / 100, 1)
-    price = round(sum(s[fuel] for s in stations) / len(stations), 3) if stations else None
-    total = round(litres * price, 2) if price else None
-    notes = []
-    if resort["region"] == "andorra":
-        notes.append("No hay precios de Andorra: se usan las gasolineras españolas más cercanas.")
-    return {
-        "resort": public_resort(resort), "origin": {"id": origin, "name": city},
-        "distance": {"one_way_km": one_way, "round_trip_km": one_way * 2, "estimated": bool(route and route["estimated"])},
-        "fuel": fuel, "litres": litres, "avg_price_per_litre": price,
-        "total_eur": total, "per_person_eur": round(total / people, 2) if total else None,
-        "cheapest": [{"brand": s["brand"], "town": s["town"], "price": s[fuel],
-                      "distance_km": round(s["distance_m"] / 1000, 1)} for s in stations[:3]],
-        "open_now": status.get("is_open") if status else None,
-        "missing": [] if stations else ["carburantes"], "notes": notes,
-        "sources": [freshness("carburantes", latest), freshness("pistas", status)],
-        "demo": is_demo(latest, status),
-    }

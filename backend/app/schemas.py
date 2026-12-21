@@ -7,7 +7,8 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, fie
 from .resorts import CITIES, RESORT_IDS
 
 Role = Literal["user", "admin"]
-Fuel = Literal["diesel", "gas95", "gas98"]
+Liquid = Literal["diesel", "gas95", "gas98"]
+Fuel = Literal["diesel", "gas95", "gas98", "electric"]  # electric: coche electrico, para en un cargador
 City = StrEnum("City", {k: k for k in CITIES})
 # Se quitan mayusculas para que "Ana@x.com" y "ana@x.com" sean la misma cuenta.
 Email = Annotated[EmailStr, AfterValidator(str.lower)]
@@ -45,12 +46,9 @@ class TokensOut(BaseModel):
 
 
 class Car(Body):
-    """Coche y ciudad de salida, para no escribirlos cada vez."""
+    """Ciudad de salida y tipo de coche, para no escribirlos cada vez."""
     city: City = City.lleida
     fuel: Fuel = "diesel"
-    consumption: float = Field(6.5, ge=2, le=30, description="Litros cada 100 km.")
-    tank: float = Field(50, ge=20, le=150, description="Litros que caben en el depósito.")
-    people: int = Field(2, ge=1, le=9)
 
 
 class Place(Body):
@@ -63,15 +61,11 @@ class RouteIn(Body):
     resort_id: str = Field(max_length=60, examples=["cerler"])
     city: City | None = Field(None, examples=["lleida"])
     position: Place | None = Field(None, examples=[None])
-    fuel: Fuel = "diesel"
-    consumption: float = Field(6.5, ge=2, le=30, description="Litros cada 100 km.")
-    tank: float = Field(50, ge=20, le=150, description="Litros que caben en el depósito.")
-    level_pct: float = Field(50, ge=0, le=100, description="Cuánto queda en el depósito.", examples=[25])
-    people: int = Field(1, ge=1, le=9)
+    fuel: Fuel = Field("diesel", description="`electric` busca cargadores en vez de gasolineras.")
 
 
 class LineIn(Body):
-    """El camino pasando por una gasolinera. Di `city` o `position`."""
+    """El camino pasando por una gasolinera o un cargador. Di `city` o `position`."""
     resort_id: str = Field(max_length=60, examples=["cerler"])
     city: City | None = Field(None, examples=["lleida"])
     position: Place | None = Field(None, examples=[None])
@@ -102,6 +96,10 @@ class RoleIn(Body):
     role: Role
 
 
+def pick_car(car: dict | None) -> dict | None:
+    return {k: car[k] for k in Car.model_fields if k in car} if car else None
+
+
 class UserOut(BaseModel):
     id: str
     email: str
@@ -114,7 +112,8 @@ class UserOut(BaseModel):
     @classmethod
     def of(cls, doc: dict) -> "UserOut":
         return cls(id=str(doc["_id"]), **{k: doc[k] for k in ("email", "name", "role", "favorites", "created_at")},
-                   car=doc.get("car"))
+                   # Las cuentas antiguas guardaban tambien consumo, deposito y personas: se ignoran.
+                   car=pick_car(doc.get("car")))
 
 
 class UserPage(BaseModel):

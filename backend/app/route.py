@@ -1,4 +1,4 @@
-"""Ruta y parada para repostar. Formulas puras, sin base de datos."""
+"""Ruta y parada para repostar o cargar. Formulas puras, sin base de datos."""
 from math import cos, hypot, radians
 
 from .scoring import haversine_km
@@ -6,8 +6,8 @@ from .scoring import haversine_km
 # La carretera de montana da muchas curvas: los km reales son unas 1,4 veces la linea recta.
 ROAD_FACTOR = 1.4
 AVERAGE_KMH = 70
-MIN_LITRES = 5  # nadie para a poner un litro
-RESERVE = 0.10  # parte del deposito que no se quiere gastar
+SHORT_DETOUR_KM = 5  # entre ida y vuelta: mas, y no compensa por unos centimos
+FAST_KW = 50  # desde aqui, una carga rapida: en media hora da para el viaje
 
 
 def estimate(*points) -> dict:
@@ -66,44 +66,23 @@ def along(route: dict, stations: list[dict]) -> list[dict]:
     return sorted(found, key=lambda s: s["km"])
 
 
-def choose_stop(route_km: float, stations: list[dict], consumption: float, tank: float, level: float) -> dict:
-    """Donde repostar para ir y volver. `level` es la parte del deposito que queda, de 0 a 1.
+def _power(charger: dict) -> float:
+    return charger.get("max_kw") or 0
 
-    1. Si con lo que queda se va y se vuelve sin tocar la reserva, no hace falta parar.
-    2. Solo valen gasolineras a las que se llega sin tocar la reserva.
-    3. Gana la mas barata contando los litros que cuesta desviarse: asi no se hacen
-       15 km de mas para ahorrar un euro.
+
+def choose_stop(stations: list[dict], fuel: str) -> dict:
+    """Donde parar por el camino. Da las tres mejores opciones, la primera es la recomendada.
+
+    Gasolina: la mas barata de las que piden menos de 5 km de desvio (empate: menos desvio).
+    Si todas quedan lejos, la de menos desvio.
+    Electrico: el cargador rapido (50 kW o mas) que menos te desvia. Si no hay, el mas potente.
     """
-    per_km, reserve, have = consumption / 100, tank * RESERVE, tank * level
-    trip = 2 * route_km * per_km
-    range_km = round(max(0.0, have - reserve) / per_km)
-    if have - reserve >= trip:
-        return {"status": "not_needed", "range_km": range_km, "options": []}
-
-    def option(s):
-        to_station = s["km"] + s["detour_km"] / 2
-        left = max(0.0, have - to_station * per_km)
-        need = trip + s["detour_km"] * per_km + reserve - have  # para volver a casa con la reserva entera
-        litres = min(max(need, MIN_LITRES), tank - left)
-        rest = route_km - s["km"] + s["detour_km"] / 2
-        return {**s, "litres": round(litres, 1), "pay_eur": round(litres * s["price"], 2),
-                "covers_return": need <= tank - left, "_cost": need * s["price"],
-                "_arrives": left + litres >= rest * per_km}
-
-    def reachable(litres):
-        rows = [option(s) for s in stations if (s["km"] + s["detour_km"] / 2) * per_km <= litres]
-        return [o for o in rows if o["_arrives"]]
-
-    status = "stop"
-    options = sorted(reachable(have - reserve), key=lambda o: (not o["covers_return"], o["_cost"]))
-    if not options:  # va muy justo: se usa la reserva y se para en la primera que haya
-        status = "urgent"
-        options = sorted(reachable(have * 0.8), key=lambda o: o["km"])
-    if not options:
-        return {"status": "no_station", "range_km": range_km, "options": []}
-    average = sum(o["price"] for o in options) / len(options)
-    for o in options:
-        saved = (average - o["price"]) * o["litres"] - o["detour_km"] * per_km * o["price"]
-        o["saving_eur"] = round(max(0.0, saved), 2)
-        del o["_cost"], o["_arrives"]
-    return {"status": status, "range_km": range_km, "options": options[:3]}
+    if fuel == "electric":
+        fast = [s for s in stations if _power(s) >= FAST_KW]
+        options = sorted(fast, key=lambda s: (s["detour_km"], -_power(s))) if fast \
+            else sorted(stations, key=lambda s: (-_power(s), s["detour_km"]))
+    else:
+        near = [s for s in stations if s["detour_km"] < SHORT_DETOUR_KM]
+        options = sorted(near, key=lambda s: (s["price"], s["detour_km"])) if near \
+            else sorted(stations, key=lambda s: (s["detour_km"], s["price"]))
+    return {"status": "stop" if options else "no_station", "options": options[:3]}

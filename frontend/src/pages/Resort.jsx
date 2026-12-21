@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import { Link, NavLink, useParams } from 'react-router-dom'
-import { CitySelect, FuelSelect, useCar } from '../components/car.jsx'
+import { CitySelect, FuelSelect, isElectric, stopSource, useCar } from '../components/car.jsx'
 import { SnowSlopesChart } from '../components/charts.jsx'
 import Map, { placeMarker, resortMarker } from '../components/Map.jsx'
 import { Incidents, TrafficFreshness, trafficMarker } from '../components/traffic.jsx'
-import { Bar, ErrorNotice, Field, Freshness, Light, Load, Select } from '../components/ui.jsx'
-import { AVALANCHE, CALENDAR, CROWD, REGIONS, day, dec, eur, isoDay, litre, longDay, num } from '../format.js'
+import { Bar, ErrorNotice, Freshness, Light, Load, Select } from '../components/ui.jsx'
+import { AVALANCHE, CALENDAR, CROWD, REGIONS, day, dec, duration, isoDay, kw, litre, longDay, num } from '../format.js'
 import { useApi, useFavorites, useSources, useTitle } from '../hooks.jsx'
 
 export default function Resort() {
@@ -214,59 +214,42 @@ function explain(r) {
 }
 
 function Trip({ id, item }) {
-  const [car] = useCar()
+  const [car, setCar] = useCar()
   const has = useSources()
-  const [form, setForm] = useState({ origin: car.city, fuel: car.fuel, consumption: car.consumption, people: car.people, km: '' })
-  const between = (value, min, max) => value >= min && value <= max
-  const valid = between(form.consumption, 2, 30) && between(form.people, 1, 9) && (form.km === '' || between(form.km, 1, 2000))
-  const sent = Object.fromEntries(Object.entries(form).filter(([, value]) => value !== ''))
-  const state = useApi(valid ? `/analytics/trip-cost?resort_id=${id}&${new URLSearchParams(sent)}` : null)
-  const set = (key) => (event) => setForm({ ...form, [key]: event.target.value })
+  const state = useApi(`/analytics/fuel/on-the-way?resort_id=${id}&origin=${car.city}&fuel=${car.fuel}`)
+  const set = (key) => (event) => setCar({ ...car, [key]: event.target.value })
   return (
     <section style={{ marginTop: '1.5rem' }}>
-      <div className="row"><h2>{has('carburantes') ? 'Cuánto cuesta ir en coche' : 'Ir en coche'}</h2><Link className="btn" to={`/ruta?estacion=${id}`}>{has('carburantes') ? 'Calcular mi ruta y dónde repostar' : 'Ver mi ruta'}</Link></div>
+      <div className="row"><h2>Cómo llegar en coche</h2><Link className="btn" to={`/ruta?estacion=${id}`}>Ver mi ruta</Link></div>
       <div className="split">
         <div className="form">
-          <CitySelect value={form.origin} onChange={set('origin')} />
-          <div className="two">
-            <FuelSelect value={form.fuel} onChange={set('fuel')} />
-            <Field label="Litros cada 100 km" type="number" min="2" max="30" step="0.1" value={form.consumption} onChange={set('consumption')} />
-          </div>
-          <div className="two">
-            <Field label="Personas" type="number" min="1" max="9" value={form.people} onChange={set('people')} />
-            <Field label="Km de ida" type="number" min="1" max="2000" value={form.km} onChange={set('km')} placeholder="Estimar" />
-          </div>
-          {!valid && <p className="field-error small" role="alert">Revisa los números: de 2 a 30 litros, de 1 a 9 personas y hasta 2.000 km.</p>}
+          <CitySelect value={car.city} onChange={set('city')} />
+          <FuelSelect value={car.fuel} onChange={set('fuel')} />
         </div>
-        <div><Load state={state}>{(data) => (
-          !has('carburantes') ? (
-            <>
-              <p className="price">{num(data.distance.one_way_km)} km de ida</p>
-              <p>Ida y vuelta son {num(data.distance.round_trip_km)} km y {dec(data.litres)} litros.</p>
-              {data.distance.estimated && <p className="small muted">La distancia es una estimación.</p>}
-            </>
-          ) : data.total_eur == null ? <p className="notice">No hay precios de gasolina guardados cerca de esta estación.</p> : (
-            <>
-              <p className="price">{eur(data.per_person_eur)} por persona</p>
-              <p>{eur(data.total_eur)} en total, ida y vuelta: {num(data.distance.round_trip_km)} km y {dec(data.litres)} litros a {litre(data.avg_price_per_litre)} de media.</p>
-              <p className="small muted">{data.distance.estimated && 'La distancia es una estimación: pon los km si los sabes. '}Sin peajes. {data.notes.join(' ')}</p>
-              <h3 style={{ margin: '1.4rem 0 0.2rem' }}>Las más baratas cerca de la estación</h3>
-              <table><tbody>{data.cheapest.map((s) => (
-                <tr key={s.brand + s.town}>
-                  <td>{s.brand}<div className="small muted">{s.town}, a {num(s.distance_km)} km en línea recta</div></td>
-                  <td className="r"><strong>{litre(s.price)}</strong></td>
-                </tr>
-              ))}</tbody></table>
-              <Freshness sources={data.sources.slice(0, 1)} />
-            </>
-          )
-        )}</Load></div>
+        <div><Load state={state}>{(data) => <Way data={data} known={has(stopSource(data.fuel))} />}</Load></div>
       </div>
       {has('trafico') && <Access id={id} item={item} has={has} />}
       {!has('trafico') && <div style={{ marginTop: '2rem' }}>
         <Map label={`Dónde está ${item.resort.name}`} markers={[(has('pistas') ? resortMarker : placeMarker)(item)]} view={[[item.resort.lat - 0.35, item.resort.lon - 0.5], [item.resort.lat + 0.2, item.resort.lon + 0.5]]} />
       </div>}
     </section>
+  )
+}
+
+/** Km y tiempo desde la ciudad, y donde repostar o cargar por el camino. */
+function Way({ data, known }) {
+  const electric = isElectric(data.fuel)
+  const best = data.stations.find((s) => s.id === data.recommended)
+  return (
+    <>
+      <p className="price">{num(data.route.km)} km</p>
+      <p>{duration(data.route.minutes)} de ida desde {data.origin.name}{data.route.estimated && ', aproximado: ahora no podemos calcular la ruta por carretera'}.</p>
+      {known && (best
+        ? <p>{electric ? 'Para cargar' : 'Para repostar'}: <strong>{best.town}</strong>, {electric ? `${kw(best.max_kw)}${best.operator ? ` (${best.operator})` : ''}` : `${best.brand}, ${litre(best.price)}`}, en el km {num(best.km)} del camino{best.detour_km >= 2 && `, con ${num(best.detour_km)} km de desvío`}.</p>
+        : <p className="small muted">{electric ? 'No hay puntos de recarga en el camino.' : 'No hay gasolineras con precio en el camino.'}</p>)}
+      {known && data.notes.map((n) => <p key={n} className="small muted">{n}</p>)}
+      {known && <Freshness sources={data.sources} />}
+    </>
   )
 }
 

@@ -4,6 +4,8 @@ import pytest
 from conftest import bearer
 from test_analytics import day, status, weather
 
+from bson import ObjectId
+
 from app.route import along, choose_stop, estimate, project
 
 
@@ -17,51 +19,51 @@ def price(id, lat, lon, diesel, offset=0):
             "updated_at": datetime.now(UTC)}
 
 
-def test_no_stop_if_there_is_enough_to_go_and_come_back():
-    # 200 km a 5 l/100 = 10 l; quedan 25 y la reserva son 5.
-    assert choose_stop(100, [station("a")], 5, 50, 0.5)["status"] == "not_needed"
+def charger(id, lat, lon, kw):
+    return {"site_id": id, "name": id, "address": "Calle Mayor, 1", "town": id, "province": "Huesca", "region": "aragon",
+            "operator": "Endesa X", "max_kw": kw, "points": 2, "connectors": ["CCS", "Tipo 2"], "hours": "24 h",
+            "location": {"type": "Point", "coordinates": [lon, lat]}, "last_updated": None, "updated_at": datetime.now(UTC)}
 
 
-def test_stop_buys_what_is_missing_and_keeps_the_reserve():
-    r = choose_stop(200, [station("a", km=50, price=1.5)], 5, 50, 0.3)  # viaje 20 l + reserva 5 - quedan 15
-    assert r["status"] == "stop" and r["options"][0]["litres"] == 10 and r["options"][0]["pay_eur"] == 15
-    assert r["options"][0]["covers_return"] is True
+def plug(id, kw, detour=0):
+    return {"id": id, "km": 50, "max_kw": kw, "detour_km": detour}
+
+
+def test_fuel_stop_is_the_cheapest_with_a_short_detour():
+    stations = [station("lejos", price=1.30, detour=12), station("cara", price=1.6), station("barata", price=1.45, detour=4),
+                station("igual", price=1.45, detour=2)]
+    r = choose_stop(stations, "diesel")
+    assert r["status"] == "stop" and [o["id"] for o in r["options"]] == ["igual", "barata", "cara"]
+
+
+def test_with_every_station_far_away_the_least_detour_wins():
+    r = choose_stop([station("a", price=1.3, detour=20), station("b", price=1.6, detour=8)], "gas95")
+    assert [o["id"] for o in r["options"]] == ["b", "a"]
+
+
+def test_electric_stop_is_the_fast_charger_with_the_least_detour():
+    r = choose_stop([plug("lento", 22), plug("rapido", 150, detour=4), plug("justo", 50, detour=2)], "electric")
+    assert [o["id"] for o in r["options"]] == ["justo", "rapido"]
+
+
+def test_without_fast_chargers_the_most_powerful_wins():
+    r = choose_stop([plug("a", 7), plug("b", 22, detour=6), plug("c", None)], "electric")
+    assert [o["id"] for o in r["options"]] == ["b", "a", "c"]
+
+
+def test_nothing_on_the_way_says_so():
+    assert choose_stop([], "electric") == {"status": "no_station", "options": []}
 
 
 def test_plan_works_with_only_the_weather(api, mongo):
     mongo.weather_daily.insert_many([{"resort_id": r, "date": day(1), "kind": "forecast", "snow_depth_cm": 60,
                                       "snowfall_cm": 0, "wind_max_kmh": 10} for r in ("cerler", "masella")])
-    r = api.get(f"/analytics/plan?origin=zaragoza&from={day(1)}&to={day(1)}&priority=price").json()
-    assert r["open_known"] is False and r["price_from"] == "distance" and r["demo"] is False
+    r = api.get(f"/analytics/plan?origin=zaragoza&from={day(1)}&to={day(1)}&priority=near").json()
+    assert r["open_known"] is False and r["demo"] is False
     assert [i["resort"]["id"] for i in r["items"]] == ["cerler", "masella"]  # Cerler esta mas cerca
-    assert r["items"][0]["trip"]["per_person_eur"] is None
+    assert set(r["items"][0]["trip"]) == {"km", "minutes", "estimated"}
+    assert r["items"][0]["parts"]["near"] > r["items"][1]["parts"]["near"]
     assert api.get("/analytics/overview").json()["available"] == ["meteo"]
-
-
-def test_never_suggests_stopping_for_one_litre():
-    r = choose_stop(200, [station("a")], 5, 50, 0.48)  # solo falta 1 litro
-    assert r["options"][0]["litres"] == 5
-
-
-def test_a_long_detour_is_not_worth_a_few_cents():
-    r = choose_stop(200, [station("lejos", price=1.49, detour=40), station("cerca", price=1.50)], 6, 50, 0.4)
-    assert [o["id"] for o in r["options"]] == ["cerca", "lejos"]
-
-
-def test_only_stations_within_reach():
-    r = choose_stop(200, [station("cerca", km=50, price=1.7), station("inalcanzable", km=180, price=1.2)], 10, 50, 0.3)
-    assert [o["id"] for o in r["options"]] == ["cerca"]
-
-
-def test_almost_empty_stops_at_the_first_one_or_says_there_is_none():
-    r = choose_stop(200, [station("b", km=40, price=1.2), station("a", km=10, price=1.9)], 5, 50, 0.08)
-    assert r["status"] == "urgent" and r["options"][0]["id"] == "a"
-    assert choose_stop(200, [station("b", km=150)], 5, 50, 0.05)["status"] == "no_station"
-
-
-def test_small_tank_says_it_does_not_cover_the_return():
-    r = choose_stop(250, [station("a", km=50)], 10, 40, 0.5)  # 50 l de viaje no caben en 40
-    assert r["options"][0]["covers_return"] is False and r["options"][0]["litres"] <= 40
 
 
 def test_project_follows_the_shape_of_the_route():
@@ -77,13 +79,12 @@ def test_route_endpoint(api, mongo):
     mongo.fuel_prices.insert_many([price("barata", 42.0, 0.59, 1.4), price("cara", 41.9, 0.60, 1.7),
                                    price("lejos", 41.39, 2.17, 1.0), price("ayer", 42.0, 0.59, 0.5, offset=-1)])
     mongo.resort_status.insert_one(status())
-    body = {"resort_id": "cerler", "city": "lleida", "level_pct": 25, "people": 2}
-    r = api.post("/analytics/route", json=body).json()
-    assert r["route"]["estimated"] is True and r["stop"]["status"] == "stop"
-    assert [o["id"] for o in r["stop"]["options"]] == ["barata", "cara"]
+    r = api.post("/analytics/route", json={"resort_id": "cerler", "city": "lleida"}).json()
+    assert r["route"]["estimated"] is True and r["stop"]["status"] == "stop" and r["fuel"] == "diesel"
+    assert [o["id"] for o in r["stop"]["options"]][0] == "barata"
+    assert not {"trip", "litres"} & set(r) and "pay_eur" not in r["stop"]["options"][0]
     assert {s["id"] for s in r["stations"]} == {"barata", "cara"}  # la de Barcelona no esta en el camino
     assert {"km", "detour_km", "price", "brand", "town", "lat", "lon"} <= set(r["stations"][0])
-    assert r["trip"]["per_person_eur"] == pytest.approx(r["trip"]["total_eur"] / 2, abs=0.01)
     assert r["arrival"]["slopes"]["slopes_open_pct"] == 60
 
 
@@ -101,9 +102,29 @@ def test_route_rejects_bad_origins(api, origin):
 
 
 def test_route_without_prices_still_works(api):
-    r = api.post("/analytics/route", json={"resort_id": "grandvalira", "city": "lleida", "level_pct": 10}).json()
-    assert r["stop"]["status"] == "no_station" and r["trip"]["total_eur"] is None
+    r = api.post("/analytics/route", json={"resort_id": "grandvalira", "city": "lleida"}).json()
+    assert r["stop"]["status"] == "no_station"
     assert r["missing"] == ["carburantes"] and "Andorra" in r["notes"][0]
+    r = api.post("/analytics/route", json={"resort_id": "grandvalira", "city": "lleida", "fuel": "electric"}).json()
+    assert r["stop"]["status"] == "no_station" and r["missing"] == ["recarga"]
+
+
+def test_electric_route_shows_the_chargers_on_the_way(api, mongo):
+    mongo.charging_points.insert_many([charger("lento", 42.0, 0.59, 22), charger("rapido", 41.9, 0.60, 150),
+                                       charger("barcelona", 41.39, 2.17, 300)])
+    r = api.post("/analytics/route", json={"resort_id": "cerler", "city": "lleida", "fuel": "electric"}).json()
+    assert {s["id"] for s in r["stations"]} == {"lento", "rapido"} and r["stop"]["options"][0]["id"] == "rapido"
+    assert {"km", "detour_km", "max_kw", "connectors", "operator", "town", "lat", "lon"} <= set(r["stations"][0])
+    assert r["missing"] == [] and r["sources"][0]["source"] == "recarga"
+    assert api.post("/analytics/route", json={"resort_id": "cerler", "city": "lleida", "tank": 50}).status_code == 400
+
+
+def test_chargers_for_the_map_most_powerful_first(api, mongo):
+    mongo.charging_points.insert_many([charger("a", 42.5, 0.5, 22), charger("b", 42.4, 1.0, 150),
+                                       charger("barcelona", 41.39, 2.17, 300)])
+    r = api.get("/analytics/chargers").json()
+    assert [c["id"] for c in r["items"]] == ["b", "a"] and r["total"] == 2
+    assert [c["id"] for c in api.get("/analytics/chargers?min_kw=50").json()["items"]] == ["b"]
 
 
 def test_fuel_on_the_way_and_history(api, mongo):
@@ -112,6 +133,9 @@ def test_fuel_on_the_way_and_history(api, mongo):
     assert r["cheapest"] == "a" and r["avg_price"] == 1.5 and [s["id"] for s in r["stations"]] == ["b", "a"]
     assert [h["avg"] for h in r["history"]] == [1.3, 1.5]
     assert [s["id"] for s in api.get("/analytics/fuel/stations").json()["items"]] == ["a"]
+    mongo.charging_points.insert_many([charger("c", 42.0, 0.59, 50)])
+    r = api.get("/analytics/fuel/on-the-way?resort_id=cerler&origin=lleida&fuel=electric").json()
+    assert [s["id"] for s in r["stations"]] == ["c"] and r["recommended"] == "c" and r["history"] == []
 
 
 def test_plan_ranks_excludes_closed_and_follows_the_priority(api, mongo):
@@ -122,7 +146,7 @@ def test_plan_ranks_excludes_closed_and_follows_the_priority(api, mongo):
     url = f"/analytics/plan?from={day(1)}&to={day(1)}&priority="
     r = api.get(url + "snow").json()
     assert [i["resort"]["id"] for i in r["items"]] == ["cerler", "la-molina"]
-    assert r["items"][0]["date"] == day(1) and "price" not in r["items"][0]["missing"]
+    assert r["items"][0]["date"] == day(1) and "near" not in r["items"][0]["missing"]
     reasons = {e["resort"]["id"]: e["reason"] for e in r["excluded"]}
     assert reasons["espot"] == "Está cerrada" and "previsión" in reasons["masella"]
     assert "No informa" in reasons["grandvalira"]
@@ -135,6 +159,12 @@ def test_plan_ranks_excludes_closed_and_follows_the_priority(api, mongo):
 def test_car_is_saved_in_the_account(api, user):
     me, auth = f"/users/{user['user_id']}", bearer(user)
     assert api.get(me, headers=auth).json()["car"] is None
-    car = {"city": "girona", "fuel": "gas95", "consumption": 7.2, "tank": 45, "people": 4}
+    car = {"city": "girona", "fuel": "electric"}
     assert api.put(me, headers=auth, json={"car": car}).json()["car"] == car
-    assert api.put(me, headers=auth, json={"car": {**car, "tank": 5}}).status_code == 400
+    assert api.put(me, headers=auth, json={"car": {**car, "people": 4}}).status_code == 400
+
+
+def test_a_car_saved_with_the_old_fields_still_reads(api, mongo, user):
+    old = {"city": "girona", "fuel": "gas95", "consumption": 7.2, "tank": 45, "people": 4}
+    mongo.users.update_one({"_id": ObjectId(user["user_id"])}, {"$set": {"car": old}})
+    assert api.get(f"/users/{user['user_id']}", headers=bearer(user)).json()["car"] == {"city": "girona", "fuel": "gas95"}

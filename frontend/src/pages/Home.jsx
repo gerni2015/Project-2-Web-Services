@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link, useOutletContext } from 'react-router-dom'
 import Range, { FULL_SNOW } from '../components/Range.jsx'
 import { Bar, ErrorNotice, Light, LightIcon, Load, Segmented, Select } from '../components/ui.jsx'
-import { CROWD, REGIONS, dec, eur, isoDay, longDay, num } from '../format.js'
+import { CROWD, REGIONS, dec, isoDay, longDay, num } from '../format.js'
 import { useApi, useAuth, useFavorites, useSources, useTitle } from '../hooks.jsx'
 
 const pct = (i) => i.slopes?.slopes_open_pct ?? -1
@@ -25,9 +25,6 @@ export default function Home() {
   const slopes = has('pistas')
   const [chosen, setSort] = useState(null)
   const sort = chosen ?? (slopes ? 'slopes' : 'snow')
-  const car = user?.car
-  const trips = useApi(car && favorites.any && has('carburantes')
-    ? `/analytics/plan?origin=${car.city}&fuel=${car.fuel}&consumption=${car.consumption}&people=${car.people}` : null)
   const alerts = useApi(favorites.any && has('trafico') ? '/analytics/traffic?important=true' : null)
   useTitle('Hoy')
 
@@ -48,7 +45,7 @@ export default function Home() {
       <div className="range-hero">
         <header>
           <p>{capital(longDay(isoDay()))}</p>
-          {mine.length > 0 && <Mine items={mine} trips={trips.data} alerts={alerts.data?.items} has={has} />}
+          {mine.length > 0 && <Mine items={mine} alerts={alerts.data?.items} has={has} />}
           <Title>{!slopes ? 'Cuánta nieve hay hoy' : open.length ? `Hoy abren ${open.length} de ${items.length} estaciones` : 'Hoy no consta ninguna estación abierta'}</Title>
           {!slopes && snow(snowiest) > 0 && (
             <p>Donde más hay es en{' '}
@@ -102,7 +99,7 @@ function Alert({ items }) {
 }
 
 /** Lo primero que ve quien tiene favoritas: como estan hoy. */
-const Mine = ({ items, trips, alerts, has }) => (
+const Mine = ({ items, alerts, has }) => (
   <>
     <h1>{items.length === 1 ? 'Tu estación, hoy' : 'Tus estaciones, hoy'}</h1>
     <ul className="mine">{items.map((i) => (
@@ -114,7 +111,6 @@ const Mine = ({ items, trips, alerts, has }) => (
         {!has('pistas') && i.weather && <span>De {num(i.weather.temp_min_c)} a {num(i.weather.temp_max_c)} °C</span>}
         {has('afluencia') && <span>Gente: {CROWD[i.crowd_level]?.toLowerCase() ?? 'sin dato'}</span>}
         {alerts && <Alert items={alerts.filter((a) => a.resorts.includes(i.resort.id))} />}
-        {trips && <span>Ir y volver: {eur([...trips.items, ...trips.excluded].find((t) => t.resort.id === i.resort.id)?.trip.total_eur)}</span>}
       </Link></li>
     ))}</ul>
   </>

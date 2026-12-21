@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { CarFields, CitySelect, carProblem, useCar } from '../components/car.jsx'
+import { CitySelect, useCar } from '../components/car.jsx'
 import { Bar, Load, Segmented } from '../components/ui.jsx'
-import { EXPECTED, dec, eur, isoDay, longDay, num } from '../format.js'
+import { EXPECTED, dec, duration, isoDay, longDay, num } from '../format.js'
 import { useApi, useSources, useTitle } from '../hooks.jsx'
 
-const PRIORITIES = [['balanced', 'Un poco de todo'], ['snow', 'Mucha nieve'], ['calm', 'Poca gente'], ['price', 'Gastar poco']]
+const PRIORITIES = [['balanced', 'Un poco de todo'], ['snow', 'Mucha nieve'], ['calm', 'Poca gente'], ['near', 'Ir cerca']]
 const crowdText = (level) => EXPECTED[level < 1.6 ? 'low' : level < 2.4 ? 'medium' : 'high']
 
 function dates(when) {
@@ -22,10 +22,9 @@ export default function Plan() {
   const [priority, setPriority] = useState('balanced')
   const has = useSources()
   const options = PRIORITIES.filter(([key]) => key !== 'calm' || has('afluencia'))
-    .map(([key, text]) => [key, key === 'price' && !has('carburantes') ? 'Ir cerca' : text])
   const [from, to] = dates(when)
-  const query = new URLSearchParams({ origin: car.city, from, to, priority, fuel: car.fuel, consumption: car.consumption, people: car.people })
-  const state = useApi(carProblem(car) ? null : `/analytics/plan?${query}`)
+  const query = new URLSearchParams({ origin: car.city, from, to, priority })
+  const state = useApi(`/analytics/plan?${query}`)
   useTitle('Planificar')
   return (
     <div className="page page-top">
@@ -38,7 +37,6 @@ export default function Plan() {
             <Segmented legend="Lo que más te importa" name="priority" value={priority} onChange={setPriority} options={options} />
           </div>
           <CitySelect value={car.city} onChange={(e) => setCar({ ...car, city: e.target.value })} />
-          {has('carburantes') && <CarFields car={car} onChange={setCar} tank={false} />}
         </div>
         <div><Load state={state}>{(data) => <Results data={data} />}</Load></div>
       </div>
@@ -48,10 +46,9 @@ export default function Plan() {
 
 function Results({ data }) {
   const has = useSources()
-  const near = data.price_from === 'distance'
   const parts = {
     snow: data.open_known ? 'Nieve y pistas' : 'Nieve', wind: 'Poco viento',
-    crowd: has('afluencia') ? 'Poca gente' : 'Día laborable', price: near ? 'Cerca' : 'Viaje barato' }
+    crowd: has('afluencia') ? 'Poca gente' : 'Día laborable', near: 'Cerca' }
   const [best, rest] = [data.items.slice(0, 3), data.items.slice(3)]
   return (
     <>
@@ -88,7 +85,7 @@ function Results({ data }) {
         </details>
       )}
       <p className="small muted" style={{ marginTop: '1rem' }}>
-        {has('afluencia') ? 'La gente se calcula con lo habitual en cada estación y con los festivos.' : 'Fines de semana y festivos puntúan menos, porque suele haber más gente.'}{data.open_known && ' Las pistas abiertas son las de hoy, según LiftRadar.'}{!near && ' El gasto es solo de combustible, sin peajes.'} Nieve y tiempo: Open-Meteo.{data.items.some((i) => i.trip.estimated) && ' Las distancias son aproximadas.'}
+        {has('afluencia') ? 'La gente se calcula con lo habitual en cada estación y con los festivos.' : 'Fines de semana y festivos puntúan menos, porque suele haber más gente.'}{data.open_known && ' Las pistas abiertas son las de hoy, según LiftRadar.'} Nieve y tiempo: Open-Meteo.{data.items.some((i) => i.trip.estimated) && ' Las distancias son aproximadas.'}
       </p>
     </>
   )
@@ -101,8 +98,7 @@ function reasons(i, crowds) {
     i.slopes_open_pct != null && `${num(i.slopes_open_pct)} % de pistas abiertas hoy`,
     i.weather.wind_max_kmh != null && `viento de ${num(i.weather.wind_max_kmh)} km/h`,
     crowds && crowdText(i.crowd_level).toLowerCase(),
-    i.trip.per_person_eur == null && `a ${num(i.trip.km)} km`,
-    i.trip.per_person_eur != null && `${eur(i.trip.per_person_eur)} de gasolina por persona`,
+    `a ${num(i.trip.km)} km (${duration(i.trip.minutes)})`,
   ].filter(Boolean)
   return `${list.join(', ')}.`
 }

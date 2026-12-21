@@ -84,20 +84,6 @@ def test_regions_compare_reports_coverage(api, mongo, user):
     assert andorra["avg_snow_depth_cm"] is None
 
 
-def test_trip_cost_math_and_missing_prices(api, mongo, user):
-    url = "/analytics/trip-cost?resort_id=cerler&km=100&consumption=5&people=2"
-    empty = api.get(url, headers=bearer(user)).json()
-    assert empty["total_eur"] is None and empty["missing"] == ["carburantes"]
-    near, far = [0.52, 42.60], [2.17, 41.39]
-    mongo.fuel_prices.insert_many([
-        {"station_id": i, "date": day(0), "brand": i, "town": i, "diesel": p, "gas95": None,
-         "location": {"type": "Point", "coordinates": c}, "updated_at": datetime.now(UTC)}
-        for i, p, c in (("a", 1.4, near), ("b", 1.6, near), ("lejos", 9.0, far))])
-    r = api.get(url + "&origin=lleida", headers=bearer(user)).json()
-    assert r["litres"] == 10 and r["avg_price_per_litre"] == 1.5
-    assert r["total_eur"] == 15 and r["per_person_eur"] == 7.5
-
-
 @pytest.mark.parametrize("query", ["from=2026-12-10&to=2026-12-01", "from=ayer", "from=2020-01-01&to=2026-01-01"])
 def test_bad_dates_give_400(api, user, query):
     r = api.get(f"/analytics/regions/compare?{query}", headers=bearer(user))

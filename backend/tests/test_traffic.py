@@ -180,7 +180,7 @@ def test_incidents_along_the_route_in_order():
 
 def test_the_route_says_when_it_cannot_check_the_road(api):
     """En los tests no hay OSRM: la ruta es una linea recta y no se buscan avisos por el camino."""
-    body = {"resort_id": "cerler", "city": "lleida", "fuel": "diesel", "consumption": 6, "tank": 50, "level_pct": 50, "people": 2}
+    body = {"resort_id": "cerler", "city": "lleida", "fuel": "diesel"}
     data = api.post("/analytics/route", json=body).json()
     assert data["traffic"]["checked"] is False and data["traffic"]["notes"]
 

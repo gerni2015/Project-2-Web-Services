@@ -6,6 +6,8 @@ export const num = (v, unit = '') => (v == null ? 'Sin dato' : `${whole.format(v
 export const dec = (v, unit = '') => (v == null ? 'Sin dato' : `${one.format(v)}${unit}`)
 export const eur = (v) => (v == null ? 'Sin dato' : euros.format(v))
 export const litre = (v) => `${v.toFixed(3).replace('.', ',')} €/l`
+export const kw = (v) => (v == null ? 'potencia sin dato' : `${whole.format(v)} kW`)
+export const FAST_KW = 50 // desde aqui, carga rapida
 
 // "2026-12-15" es un dia, no un instante: se lee como fecha local.
 const asDay = (text) => new Date(`${text}T12:00:00`)
@@ -33,7 +35,7 @@ export const CROWD = { 1: 'Poca', 2: 'Media', 3: 'Mucha' }
 export const AVALANCHE = { 1: 'Débil', 2: 'Limitado', 3: 'Notable', 4: 'Fuerte', 5: 'Muy fuerte' }
 export const EXPECTED = { low: 'Poca gente', medium: 'Gente media', high: 'Mucha gente' }
 export const CALENDAR = { low: 'Día laborable', medium: 'Fin de semana', high: 'Festivo o vacaciones' }
-export const SOURCES = { pistas: 'Pistas', meteo: 'Nieve y tiempo', afluencia: 'Gente', carburantes: 'Carburantes', trafico: 'Tráfico' }
-export const FUELS = { diesel: 'Diésel', gas95: 'Gasolina 95', gas98: 'Gasolina 98' }
+export const SOURCES = { pistas: 'Pistas', meteo: 'Nieve y tiempo', afluencia: 'Gente', carburantes: 'Carburantes', trafico: 'Tráfico', recarga: 'Puntos de recarga' }
+export const FUELS = { electric: 'Eléctrico', diesel: 'Diésel', gas95: 'Gasolina 95', gas98: 'Gasolina 98' }
 export const lightLabel = (item) =>
   item.slopes?.is_open === false ? 'Cerrada' : { green: 'Buen día', yellow: 'Con pegas', red: 'Mal día', unknown: 'Sin informar' }[item.light.color]

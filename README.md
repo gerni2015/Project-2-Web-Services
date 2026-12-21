@@ -1,7 +1,7 @@
 # Pyrenees Snow
 
-Estado de las estaciones de esquí de Aragón, Catalunya y Andorra: pistas, nieve, gente, qué día ir y
-cuánto cuesta el viaje y dónde repostar. Proyecto 2 de Computación Distribuida, Universitat de Lleida, 2026-27.
+Estado de las estaciones de esquí de Aragón, Catalunya y Andorra: pistas, nieve, gente, qué día ir,
+cómo llegar y dónde repostar o cargar el coche eléctrico. Proyecto 2 de Computación Distribuida, Universitat de Lleida, 2026-27.
 
 ## Arrancar
 
@@ -44,9 +44,9 @@ backend/app/    FastAPI
   routers/      auth, users, analytics, etl, admin (y /health)
   analytics.py  consultas que cruzan colecciones
   scoring.py    fórmulas: semáforo, nota del día, planificador, correlación
-  route.py      elección de la parada para repostar (fórmulas)
+  route.py      elección de la parada para repostar o cargar (fórmulas)
   routing.py    rutas por carretera, con OSRM; las de las ciudades, guardadas en routes.json
-  trips.py      carburantes, ruta y planificador (consultas)
+  trips.py      carburantes, recarga, ruta y planificador (consultas)
   traffic.py    avisos de tráfico: en los accesos, en la ruta y cruzados con la nieve (consultas)
   security.py   claves (argon2), JWT y permisos
   cache.py      Redis: caché y límite de peticiones
@@ -59,10 +59,11 @@ backend/app/    FastAPI
     dgt.py      DGT: tráfico de Aragón, cada 15 minutos
     sct.py      Servei Català de Trànsit: tráfico de Cataluña, cada 15 minutos
     carburantes.py  Ministerio: precios de las gasolineras, cada 6 horas
+    recarga.py  DGT: puntos de recarga eléctrica, una vez al día
   external.py   llamadas a APIs externas: tiempo límite, reintento (red, 5xx y 429) y certificado
   demo.py       datos de ejemplo
   db.py         conexión, índices y formato de cada colección
-backend/tests/  120 tests contra MongoDB y Redis reales
+backend/tests/  129 tests contra MongoDB y Redis reales
 observability/  Alloy, Loki y Grafana
 loadtest/       Locust
 ```
@@ -82,16 +83,19 @@ loadtest/       Locust
 | Pantalla | Qué hace |
 |---|---|
 | Hoy | Tus favoritas, la cordillera y la lista de estaciones |
-| Mapa | Estaciones y gasolineras, con filtros |
-| Mi ruta | Desde tu ubicación o una ciudad: coste, dónde repostar y cómo está la estación |
-| Planificar | Las 3 mejores opciones según nieve, gente o precio |
-| Carburantes | Gasolineras del camino, la más barata y evolución de 30 días |
+| Mapa | Estaciones, gasolineras o cargadores y tráfico, con filtros |
+| Mi ruta | Desde tu ubicación o una ciudad: km, tiempo, tráfico, dónde repostar o cargar y cómo está la estación |
+| Planificar | Las 3 mejores opciones según nieve, gente o cercanía |
+| Carburantes | Gasolineras del camino, la más barata y evolución de 30 días; con «Eléctrico», los cargadores |
 | Comparar | Aragón, Catalunya y Andorra |
 | Estación | Resumen, plano de pistas, tiempo y cómo llegar |
 
-**Dónde repostar** (`choose_stop` en `route.py`): si con lo que queda en el depósito se va y se vuelve sin tocar
-la reserva (10 %), no hay que parar. Si no, entre las gasolineras a las que se llega gana la más barata
-contando el combustible que cuesta desviarse.
+**El coche** son dos cosas: la ciudad de salida y el tipo (Eléctrico, Diésel, Gasolina 95 o 98). La web no
+calcula lo que cuesta el viaje: solo dice por dónde ir, cuánto se tarda y dónde parar.
+
+**Dónde parar** (`choose_stop` en `route.py`), entre lo que hay a menos de 5 km del camino. Gasolina: la más barata
+de las que piden menos de 5 km de desvío entre ida y vuelta (si todas piden más, la que menos). Eléctrico: el
+cargador rápido (50 kW o más) que menos te desvía; si no hay ninguno, el más potente. Se dan las 3 mejores.
 
 **Ubicación.** El navegador pide permiso. Se redondea a unos 100 m, se envía en el cuerpo de un POST y no se
 guarda ni sale en los logs. Fuera de `localhost`, los navegadores solo la dan con HTTPS.
@@ -106,8 +110,8 @@ mira la web y hay que mantener los créditos. Sin internet, los puntos se ven pe
 
 ## Las fuentes y sus ETL
 
-Cinco fuentes, cada una con su ETL: `meteo` (Open-Meteo), `pistas` (LiftRadar), `dgt` y `sct` (tráfico) y
-`carburantes` (Ministerio). El
+Seis fuentes, cada una con su ETL: `meteo` (Open-Meteo), `pistas` (LiftRadar), `dgt` y `sct` (tráfico),
+`carburantes` (Ministerio) y `recarga` (DGT). El
 servicio `etl` las actualiza solo, cada una a su ritmo; si una falla, prueba otra vez a los 5 minutos.
 
 | Endpoint (solo administradores) | Qué hace |
@@ -225,10 +229,29 @@ El servicio `etl` los lee cada 6 horas: los precios cambian a lo largo del día.
    deja el último precio, y cada día nuevo suma uno: de ahí sale la evolución de 30 días. Se borra lo de hace más
    de 45 días y los datos de ejemplo de gasolineras.
 
-Con datos, la web enseña sola los euros del viaje, las gasolineras del camino, la página **Carburantes** y el
+Con datos, la web enseña sola las gasolineras del camino, la página **Carburantes** y el
 diésel medio en Comparar. **Límites.** Andorra no está: se usan las gasolineras españolas antes de la frontera. El
 servicio del Ministerio a veces no contesta: entonces se reintenta y la web sigue con los últimos precios. La web
 siempre enseña el último día guardado, y avisa si tiene más de 48 horas.
+
+## Los puntos de recarga: la DGT
+
+El catálogo oficial de puntos de recarga eléctrica de España, que publican la DGT y el Ministerio para la
+Transición Ecológica en el Punto de Acceso Nacional, en DATEX II v3, sin clave y con licencia CC-BY
+([XML](https://nap.dgt.es/datex2/v3/miterd/EnergyInfrastructureTablePublication/electrolineras.xml)). El servicio
+`etl` lo lee una vez al día: cambia poco.
+
+1. **Extraer:** un XML de unos 85 MB con unos 12.000 sitios de toda España (1-2 s de descarga).
+2. **Transformar:** se lee por partes (`iterparse`) y se suelta cada sitio al acabarlo: en árbol ocuparía más de
+   1 GB, así se queda en unos 140 MB y 3 s. Solo se guardan Aragón y Cataluña (unos 2.800). De cada sitio: nombre,
+   dirección, pueblo, provincia, operador, punto en el mapa, horario, cuántos puntos tiene, la potencia del mejor
+   (`max_kw`) y los conectores en palabras (Tipo 2, CCS, CHAdeMO, Schuko...). Sin coordenadas creíbles, no se guarda.
+3. **Cargar:** un documento por sitio (`site_id`), así que leerlo otra vez no duplica nada. Lo que deja de salir en
+   el catálogo se borra, pero solo si la descarga ha ido bien; un XML sin ningún sitio cuenta como fallo.
+
+**Límites.** No trae precios ni si el cargador está libre o averiado ahora. Andorra no está. La web de pruebas de la
+DGT marca este XML como «A EXTINGUIR 01/01/2027»: si se cambia de dirección, basta con poner la nueva en
+`CHARGING_URL`.
 
 ## Falta: la gente que hay en cada estación
 
@@ -276,11 +299,11 @@ curl -X PUT http://localhost:8000/users/USER_ID -H "Authorization: Bearer ACCESS
 | `/analytics/snow-vs-open-slopes` | meteo, pistas |
 | `/analytics/crowds-vs-snow` | afluencia, meteo |
 | `/analytics/regions/compare` | pistas, meteo, afluencia |
-| `/analytics/trip-cost` | carburantes, pistas, posición |
-| `/analytics/plan` | meteo, pistas, afluencia, carburantes, distancia |
-| `/analytics/route` (POST) | carburantes, posición, pistas, meteo, afluencia |
-| `/analytics/fuel/on-the-way` | carburantes, posición |
+| `/analytics/plan` | meteo, pistas, afluencia, distancia por carretera |
+| `/analytics/route` (POST) | carburantes o recarga, tráfico, posición, pistas, meteo, afluencia |
+| `/analytics/fuel/on-the-way` | carburantes o recarga, posición |
 | `/analytics/fuel/stations` | solo carburantes (para el mapa) |
+| `/analytics/chargers` | solo recarga (para el mapa) |
 
 ## Tests
 

@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     sct_url: str = "https://www.gencat.cat/transit/opendata/incidenciesGML.xml"
     # Precios de las gasolineras (cada 6 horas), del Ministerio para la Transicion Ecologica.
     fuel_url: str = "https://energia.serviciosmin.gob.es/ServiciosRestCarburantes/PreciosCarburantes"
+    # Puntos de recarga electrica (una vez al dia), de la DGT y el MITERD.
+    charging_url: str = "https://nap.dgt.es/datex2/v3/miterd/EnergyInfrastructureTablePublication/electrolineras.xml"
 
     load_demo_data: bool = False
     cache_enabled: bool = True
