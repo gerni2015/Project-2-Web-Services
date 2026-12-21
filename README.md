@@ -22,6 +22,7 @@ docker compose up --build
 |---|---|
 | Web | http://localhost:3000 |
 | API y documentación | http://localhost:8000/docs |
+| Locust (prueba de carga) | http://localhost:8089, si se arranca (ver «Prueba de carga») |
 | Grafana (logs) | http://localhost:3001, usuario `admin` y la clave `GRAFANA_PASSWORD` |
 
 El primer administrador es `ADMIN_EMAIL` con `ADMIN_PASSWORD`, del `.env`. Solo se crea si no hay ninguno:
@@ -65,7 +66,7 @@ backend/app/    FastAPI
   external.py   llamadas a APIs externas: tiempo límite, reintento (red, 5xx y 429) y certificado
   demo.py       datos de ejemplo
   db.py         conexión, índices y formato de cada colección
-backend/tests/  134 tests contra MongoDB y Redis reales
+backend/tests/  143 tests contra MongoDB y Redis reales
 observability/  Alloy, Loki y Grafana
 loadtest/       Locust
 ```
@@ -378,27 +379,54 @@ Usan una base de datos aparte (`pyrenees_test`).
 **Integración continua:** en cada push y pull request, GitHub Actions (`.github/workflows/tests.yml`) pasa estos
 tests con el mismo comando, con MongoDB de 3 nodos y Redis reales, y comprueba que la web compila.
 
+## Logs: Loki y Grafana
+
+La API, los ETL y Locust escriben sus logs en JSON, una línea por suceso. Alloy los recoge de los contenedores, Loki
+los guarda 7 días y Grafana (http://localhost:3001) los enseña en tres paneles, enlazados entre sí:
+
+| Panel | Qué se ve |
+|---|---|
+| Pyrenees Snow: usuarios y páginas | Quién entra y en qué páginas, estaciones más consultadas, inicios de sesión y uso de la API por usuario. Se filtra por email |
+| Pyrenees Snow: API | Peticiones por código, latencia por ruta, resultado de los ETL, errores y todos los logs. Se filtra por `request_id` |
+| Pyrenees Snow: prueba de carga | Usuarios simulados, peticiones por segundo, mediana y p95 de cada prueba, en directo. Se filtra por prueba |
+
+- **Páginas vistas.** Al abrir una página, la web avisa a `POST /views` y queda una línea `page_view` con la página y
+  el email de quien tiene la sesión iniciada. Sin cuenta solo queda un número al azar que dura lo que la pestaña.
+- **Peticiones.** Cada una deja una línea `request` con `request_id`, ruta, código, duración, usuario y rol.
+- **Prueba de carga.** Locust manda el nombre de la prueba en la cabecera `X-Load-Test` (por ejemplo,
+  `web-50-usuarios`). Así sus peticiones salen en su panel y no ensucian los otros dos.
+- **Datos personales.** Los emails solo están en estos logs, que se borran a los 7 días y solo ve quien tiene la clave
+  de Grafana. Las contraseñas y los tokens no se escriben nunca (`logs.py`).
+
 ## Prueba de carga
 
-10 y 50 usuarios durante 60 segundos:
+Todo está en `loadtest/locustfile.py` y se lanza desde la web de Locust:
 
 ```powershell
-docker compose --profile load run --rm locust -u 10 -r 10 -t 60s --only-summary
+docker compose --profile load up -d locust
 ```
+
+Abre http://localhost:8089, pon el número de usuarios (10 y 50), cuántos entran por segundo (10) y, en Advanced
+options, la duración (60s). En Custom parameters se elige qué se mide: `web` o `grpc`. Las gráficas y la tabla de resultados
+salen ahí mismo, y se descargan en la pestaña Download Data. En Grafana se ve lo mismo medido desde la API, en
+«Pyrenees Snow: prueba de carga». Para cerrar Locust: `docker compose --profile load stop locust`.
+
+Sin la web, desde el terminal:
+
 ```powershell
-docker compose --profile load run --rm locust -u 50 -r 10 -t 60s --only-summary
+docker compose --profile load run --rm locust --headless -u 50 -r 10 -t 60s --only-summary
 ```
 
 Para medir sin caché, pon `CACHE_ENABLED=false` en `.env`, ejecuta `docker compose up -d api` y repite.
 
 Para guardar los resultados, añade `--csv resultados/<nombre>`: quedan en `loadtest/resultados/`.
 
-**Con y sin gRPC.** Para medir lo que cuesta el salto de gRPC, `grpc.py` pide la misma lectura,
+**Con y sin gRPC.** Para medir lo que cuesta el salto de gRPC, la prueba `grpc` pide la misma lectura,
 `/etl/{fuente}/history?limit=1`, de las dos maneras: con gRPC (API → servicio de ingesta → MongoDB) y sin él
 (API → MongoDB). Necesita el administrador del `.env` y alguna fuente ya actualizada:
 
 ```powershell
-docker compose --profile load run --rm locust -f grpc.py -u 10 -r 10 -t 25s --only-summary --csv resultados/con-grpc-10
+docker compose --profile load run --rm locust --headless --prueba grpc -u 10 -r 10 -t 25s --only-summary --csv resultados/con-grpc-10
 ```
 
 Para medir sin gRPC, pon `INGESTION_READS=false` en `.env`, ejecuta `docker compose up -d api` y repite con

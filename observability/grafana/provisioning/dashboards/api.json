@@ -1,6 +1,9 @@
 {
   "uid": "pyrenees-api",
   "title": "Pyrenees Snow: API",
+  "tags": [
+    "pyrenees"
+  ],
   "timezone": "browser",
   "schemaVersion": 41,
   "refresh": "10s",
@@ -8,6 +11,18 @@
     "from": "now-1h",
     "to": "now"
   },
+  "links": [
+    {
+      "type": "dashboards",
+      "tags": [
+        "pyrenees"
+      ],
+      "asDropdown": false,
+      "title": "Paneles",
+      "includeVars": false,
+      "keepTime": false
+    }
+  ],
   "templating": {
     "list": [
       {
@@ -18,13 +33,218 @@
         "current": {
           "text": "",
           "value": ""
-        }
+        },
+        "description": "Principio del request_id de una petición"
       }
     ]
   },
   "panels": [
     {
       "id": 1,
+      "title": "Peticiones",
+      "type": "stat",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum(count_over_time({service=\"api\"} | json | __error__=\"\" | message=\"request\" | test=\"\" [$__range]))",
+          "legendFormat": "",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "noValue": "0"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 2,
+      "title": "Errores del servidor (5xx)",
+      "type": "stat",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum(count_over_time({service=\"api\"} | json | __error__=\"\" | message=\"request\" | test=\"\" | status>=500 [$__range]))",
+          "legendFormat": "",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "noValue": "0",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 3,
+      "title": "Mediana",
+      "type": "stat",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "quantile_over_time(0.5, {service=\"api\"} | json | __error__=\"\" | message=\"request\" | test=\"\" | unwrap duration_ms [$__range]) by ()",
+          "legendFormat": "",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "noValue": "0",
+          "unit": "ms",
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 4,
+      "title": "p95",
+      "type": "stat",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "quantile_over_time(0.95, {service=\"api\"} | json | __error__=\"\" | message=\"request\" | test=\"\" | unwrap duration_ms [$__range]) by ()",
+          "legendFormat": "",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "noValue": "0",
+          "unit": "ms",
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 5,
       "title": "Peticiones por minuto, por código",
       "type": "timeseries",
       "datasource": {
@@ -33,7 +253,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 0,
+        "y": 4,
         "w": 12,
         "h": 8
       },
@@ -44,14 +264,40 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (status) (count_over_time({service=\"api\"} | json | message=\"request\" [1m]))",
+          "expr": "sum by (status) (count_over_time({service=\"api\"} | json | __error__=\"\" | message=\"request\" | test=\"\" [1m]))",
           "legendFormat": "{{status}}",
           "queryType": "range"
         }
-      ]
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "noValue": "Sin datos",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "drawStyle": "line",
+            "spanNulls": 60000
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
     },
     {
-      "id": 2,
+      "id": 6,
       "title": "Latencia p95 por ruta",
       "type": "timeseries",
       "datasource": {
@@ -60,7 +306,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 0,
+        "y": 4,
         "w": 12,
         "h": 8
       },
@@ -71,30 +317,51 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "quantile_over_time(0.95, {service=\"api\"} | json | message=\"request\" | unwrap duration_ms [5m]) by (route)",
+          "expr": "quantile_over_time(0.95, {service=\"api\"} | json | __error__=\"\" | message=\"request\" | test=\"\" | unwrap duration_ms [5m]) by (route)",
           "legendFormat": "{{route}}",
           "queryType": "range"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "ms"
+          "color": {
+            "mode": "palette-classic"
+          },
+          "noValue": "Sin datos",
+          "unit": "ms",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "drawStyle": "line",
+            "spanNulls": 60000
+          }
         },
         "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     },
     {
-      "id": 3,
-      "title": "Errores y avisos",
-      "type": "logs",
+      "id": 7,
+      "title": "Actualizaciones de las fuentes (ETL)",
+      "type": "table",
       "datasource": {
         "type": "loki",
         "uid": "loki"
       },
       "gridPos": {
         "x": 0,
-        "y": 8,
-        "w": 24,
+        "y": 12,
+        "w": 12,
         "h": 8
       },
       "targets": [
@@ -104,11 +371,85 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "{service=\"api\", level=~\"error|warning\"}",
+          "expr": "sum by (source, status) (count_over_time({service=\"etl\"} | json | __error__=\"\" | message=\"etl_finished\" [$__range]))",
+          "legendFormat": "",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "noValue": "–"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Veces",
+            "desc": true
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "source": "Fuente",
+              "status": "Resultado",
+              "Value #A": "Veces"
+            },
+            "indexByName": {
+              "source": 0,
+              "status": 1,
+              "Value #A": 2
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Errores y avisos",
+      "type": "logs",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service=~\"api|etl\", level=~\"error|warning\"}",
           "legendFormat": "",
           "queryType": "range"
         }
       ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "noValue": "Sin datos"
+        },
+        "overrides": []
+      },
       "options": {
         "showTime": true,
         "wrapLogMessage": true,
@@ -117,7 +458,7 @@
       }
     },
     {
-      "id": 4,
+      "id": 9,
       "title": "Todos los logs de la API (filtra por request_id)",
       "type": "logs",
       "datasource": {
@@ -126,7 +467,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 16,
+        "y": 20,
         "w": 24,
         "h": 12
       },
@@ -142,6 +483,15 @@
           "queryType": "range"
         }
       ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "noValue": "Sin datos"
+        },
+        "overrides": []
+      },
       "options": {
         "showTime": true,
         "wrapLogMessage": true,

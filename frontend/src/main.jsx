@@ -1,6 +1,7 @@
 import { StrictMode, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Link, NavLink, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom'
+import { api } from './api.js'
 import { AuthProvider, useApi, useAuth } from './hooks.jsx'
 import Admin from './pages/Admin.jsx'
 import Compare from './pages/Compare.jsx'
@@ -73,6 +74,28 @@ function DemoNotice({ sources }) {
   )
 }
 
+const PAGES = ['mapa', 'ruta', 'planificar', 'carburantes', 'comparar', 'estacion', 'perfil', 'entrar', 'admin']
+const visit = () => {
+  let id = sessionStorage.getItem('pyrenees.visit')
+  if (!id) sessionStorage.setItem('pyrenees.visit', id = Array.from({ length: 16 }, () => Math.floor(Math.random() * 36).toString(36)).join(''))
+  return id
+}
+
+/** Avisa a la API de cada pagina que se abre, para las estadisticas de Grafana. Si falla, no pasa nada. */
+function PageViews() {
+  const { user, state } = useAuth()
+  const [, first, second] = useLocation().pathname.split('/')
+  const page = !first ? 'hoy' : PAGES.includes(first) ? first : 'otra'
+  const detail = page === 'estacion' || page === 'admin' ? second : undefined
+  // Lo que redirige a otra pagina no cuenta: /admin sin pestana, o paginas para las que no hay permiso
+  const allowed = page === 'admin' ? user?.role === 'admin' && Boolean(detail) : page !== 'perfil' || Boolean(user)
+  const ready = state === 'ready' && allowed
+  useEffect(() => {
+    if (ready) api('/views', { method: 'POST', body: { page, detail, visit: visit() } }).catch(() => {})
+  }, [ready, page, detail])
+  return null
+}
+
 /** Paginas que necesitan sesion. El resto de la web se puede ver sin cuenta. */
 function Private({ admin, children }) {
   const { user } = useAuth()
@@ -92,6 +115,7 @@ createRoot(document.getElementById('root')).render(
   <StrictMode>
     <BrowserRouter>
       <AuthProvider>
+        <PageViews />
         <Routes>
           <Route path="/entrar" element={<Enter />} />
           <Route element={<Layout />}>

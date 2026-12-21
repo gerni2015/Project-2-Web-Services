@@ -63,3 +63,28 @@ def test_demo_data_never_mixes_with_real_data(api, mongo, admin):
     assert r["demo"] is True and {i["light"]["color"] for i in r["items"]} >= {"unknown", "red"}
     raw = api.get("/admin/data/weather_daily?resort_id=cerler&limit=2", headers=bearer(admin)).json()
     assert len(raw["items"]) == 2 and raw["total"] > 40
+
+
+def _lines(caplog, message):
+    return [r.fields for r in caplog.records if r.getMessage() == message]
+
+
+def test_page_views_say_who_opened_what(api, user, caplog):
+    view = {"page": "estacion", "detail": "cerler", "visit": "abc12345"}
+    with caplog.at_level("INFO", logger="pyrenees"):
+        assert api.post("/views", json=view).status_code == 204
+        assert api.post("/views", json={**view, "page": "mapa", "detail": None}, headers=bearer(user)).status_code == 204
+        assert api.post("/views", json={**view, "page": "<script>"}).status_code == 400
+    anonymous, ana = _lines(caplog, "page_view")
+    assert anonymous["page"] == "estacion" and anonymous["detail"] == "cerler" and anonymous["user"] is None
+    assert ana["page"] == "mapa" and ana["user"] == "ana@example.com" and ana["role"] == "user"
+    assert _lines(caplog, "request") == []  # no cuenta como uso de la API
+
+
+def test_request_logs_say_the_user_and_the_load_test(api, user, caplog):
+    with caplog.at_level("INFO", logger="pyrenees"):
+        api.get("/resorts", headers={"X-Load-Test": "con-cache-50"})
+        api.get("/analytics/overview", headers={**bearer(user), "X-Load-Test": "con espacios"})
+    load, ana = _lines(caplog, "request")
+    assert load["test"] == "con-cache-50" and load["user"] is None
+    assert ana["test"] is None and ana["user"] == "ana@example.com"

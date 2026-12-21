@@ -12,7 +12,7 @@ from .db import create_client
 from .errors import register_handlers
 from .ingestion.client import IngestionClient
 from .logs import event, setup_logging
-from .routers import admin, analytics, auth, etl, users
+from .routers import admin, analytics, auth, etl, users, views
 
 
 @asynccontextmanager
@@ -42,7 +42,7 @@ app.add_middleware(usage.RequestMiddleware)
 app.add_middleware(CORSMiddleware, allow_origins=get_settings().origins, allow_methods=["GET", "POST", "PUT", "DELETE"],
                    allow_headers=["Authorization", "Content-Type", "Idempotency-Key"], expose_headers=["X-Request-ID", "X-Cache", "X-Served-By"])
 
-for router in (auth.router, users.router, analytics.public, analytics.router, etl.router, admin.router, admin.health_router):
+for router in (auth.router, users.router, analytics.public, analytics.router, etl.router, admin.router, admin.health_router, views.router):
     app.include_router(router)
 
 

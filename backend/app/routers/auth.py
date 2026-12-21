@@ -37,7 +37,7 @@ async def login(body: LoginIn, db: Db, request: Request):
     if not await verify_password(user and user["password_hash"], body.password):
         event("login_failed", 30)
         raise ApiError(401, "bad_credentials", "El email o la contraseña no son correctos.")
-    event("login", logged_user_id=str(user["_id"]))
+    event("login", logged_user_id=str(user["_id"]), user=user["email"], role=user["role"])
     return await issue_tokens(db, user)
 
 

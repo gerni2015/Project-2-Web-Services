@@ -135,9 +135,9 @@ services:
     image: locustio/locust:2.37.0
     volumes: ["./loadtest:/mnt/locust"]
     working_dir: /mnt/locust
-    entrypoint: ["locust", "--host", "http://api:8000", "--headless"]
-    command: ["-f", "locustfile.py"]
-    environment:  # solo para loadtest/grpc.py, que necesita un administrador
+    entrypoint: ["locust", "-f", "locustfile.py", "--host", "http://api:8000"]
+    ports: ["127.0.0.1:8089:8089"]  # la web de Locust: desde ahi se lanzan los usuarios
+    environment:  # solo para la prueba "grpc", que necesita un administrador
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
 

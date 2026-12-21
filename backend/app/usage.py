@@ -15,6 +15,8 @@ from .errors import error_response
 from .logs import event, log, request_id_var
 
 _VALID_ID = re.compile(rb"^[A-Za-z0-9-]{8,64}$")
+_VALID_TEST = re.compile(rb"^[A-Za-z0-9-]{1,40}$")  # nombre de la prueba de carga (cabecera X-Load-Test)
+_NOT_COUNTED = ("/health", "/views")  # no son uso de la API: el vigilante de Docker y el aviso de pagina vista
 _buffer: list[dict] = []
 MAX_BUFFER = 5000
 
@@ -27,7 +29,8 @@ class RequestMiddleware:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
 
-        incoming = dict(scope["headers"]).get(b"x-request-id", b"")
+        headers = dict(scope["headers"])
+        incoming, test = headers.get(b"x-request-id", b""), headers.get(b"x-load-test", b"")
         request_id = incoming.decode() if _VALID_ID.match(incoming) else uuid4().hex
         token = request_id_var.set(request_id)
         start, status, started = time.perf_counter(), 500, False
@@ -49,11 +52,13 @@ class RequestMiddleware:
             await response(scope, receive, send_with_id)
         finally:
             route = getattr(scope.get("route"), "path", None) or "(ruta desconocida)"
-            if route != "/health":
+            if route not in _NOT_COUNTED:
+                state = scope.get("state", {})
                 entry = {"method": scope["method"], "route": route, "status": status,
                          "duration_ms": round((time.perf_counter() - start) * 1000, 1),
-                         "user_id": scope.get("state", {}).get("user_id")}
-                event("request", 40 if status >= 500 else 20, path=scope["path"], **entry)
+                         "user_id": state.get("user_id")}
+                event("request", 40 if status >= 500 else 20, path=scope["path"], user=state.get("user"),
+                      role=state.get("role"), test=test.decode() if _VALID_TEST.match(test) else None, **entry)
                 if len(_buffer) < MAX_BUFFER:
                     _buffer.append({"ts": datetime.now(UTC), "request_id": request_id, **entry})
             request_id_var.reset(token)

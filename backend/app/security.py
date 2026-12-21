@@ -87,6 +87,7 @@ async def optional_user(request: Request, db: Db, credentials: Credentials) -> d
     if user is None:
         raise ApiError(401, "invalid_token", "La sesión no es válida o ha caducado.")
     request.state.user_id = str(user["_id"])
+    request.state.user, request.state.role = user["email"], user["role"]  # para los logs
     await check_rate(request.app.state.redis, f"user:{user['_id']}", get_settings().rate_limit_per_minute)
     return user
 
