@@ -66,7 +66,7 @@ backend/app/    FastAPI
   external.py   llamadas a APIs externas: tiempo límite, reintento (red, 5xx y 429) y certificado
   demo.py       datos de ejemplo
   db.py         conexión, índices y formato de cada colección
-backend/tests/  143 tests contra MongoDB y Redis reales
+backend/tests/  147 tests contra MongoDB y Redis reales
 observability/  Alloy, Loki y Grafana
 loadtest/       Locust
 ```
@@ -175,6 +175,9 @@ devuelve la ejecución que ya existe. Un índice único (fuente + clave) lo gara
 **Seguridad.** El puerto 50051 no se publica (`expose`, no `ports`): solo se llega desde la red interna de
 Docker. Además, cada llamada lleva el secreto compartido `INGESTION_SECRET` en los metadatos; sin él, o si no
 coincide, el servicio contesta `UNAUTHENTICATED`. Va sin TLS porque no sale de la red interna.
+
+**Logs.** Cada llamada lleva también el `request_id` de la petición. Los logs del servicio de ingesta, y los del ETL que
+lanza, lo escriben: con ese número se sigue todo el recorrido. Los ETL automáticos no tienen, porque no vienen de ninguna.
 
 **Tiempo límite y errores.** Cada llamada gRPC tiene tiempo límite (5 s; `GRPC_TIMEOUT_SECONDS`), y si en 1 s no
 hay conexión, el servicio se da por caído. Los errores gRPC se pasan a HTTP en un solo sitio

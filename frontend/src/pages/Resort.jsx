@@ -195,6 +195,7 @@ function History({ id }) {
         <>
           {slopes && <p className="prose">{explain(data.correlation)}</p>}
           <SnowSlopesChart data={data} />
+          <Freshness sources={data.sources} />
           {slopes && data.missing.meteo.length + data.missing.pistas.length > 0 && (
             <p className="small muted" style={{ marginTop: '0.8rem' }}>Días sin dato en este periodo: {data.missing.meteo.length} de nieve y {data.missing.pistas.length} de pistas.</p>
           )}

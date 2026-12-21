@@ -11,19 +11,30 @@ from redis.exceptions import RedisError
 
 from .. import etl, usage
 from ..demo import COLLECTIONS
-from ..errors import errors
+from ..errors import example
 from ..security import Db, admin_user
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(admin_user)])
 health_router = APIRouter(tags=["health"])
-Collection = StrEnum("Collection", {k: k for k in ("resorts", *COLLECTIONS)})
+Collection = StrEnum("Collection", {k: k for k in ("resorts", *COLLECTIONS, "traffic_incidents", "charging_points")})
+
+
+# Ejemplos para OpenAPI
+_NUMBERS = {"requests": 120, "errors": 3, "server_errors": 0, "error_pct": 2.5, "avg_ms": 14.2, "p95_ms": 38.0}
+_SOURCE = {"status": "ok", "last_run": "2026-12-21T20:06:43Z", "last_success": "2026-12-21T20:06:43Z", "last_error": None,
+           "circuit": "closed", "paused_until": None}
 
 
 def _count_from(status: int) -> dict:
     return {"$sum": {"$cond": [{"$gte": ["$status", status]}, 1, 0]}}
 
 
-@router.get("/usage", responses=errors(400, 401, 403))
+@router.get("/usage", responses=example(
+    {"since": "2026-12-20T21:00:00Z", "unit": "hour", "total": {**_NUMBERS, "active_users": 4},
+     "endpoints": [{"method": "GET", "route": "/analytics/overview", **_NUMBERS}],
+     "users": [{"user_id": "6b2990f876895d6b1e5da66a", "email": "ana@example.com", "last_seen": "2026-12-21T20:50:00Z",
+                **_NUMBERS}],
+     "timeline": [{"time": "2026-12-21T20:00:00Z", "requests": 120, "errors": 3}]}, 400, 401, 403))
 async def usage_stats(db: Db, hours: Annotated[int, Query(ge=1, le=720)] = 24):
     """Uso de la plataforma: por endpoint, por usuario y por hora.
 
@@ -67,22 +78,33 @@ async def usage_stats(db: Db, hours: Annotated[int, Query(ge=1, le=720)] = 24):
     }
 
 
-@router.get("/data/{collection}", responses=errors(400, 401, 403))
+@router.get("/data/{collection}", responses=example(
+    {"items": [{"_id": "6b2993643c273fe15425fc0f", "resort_id": "cerler", "date": "2026-12-21", "kind": "observed",
+                "snow_depth_cm": 48, "snowfall_cm": 0.1}], "page": 1, "limit": 25, "total": 792}, 400, 401, 403))
 async def raw_data(
     collection: Collection, db: Db, resort_id: Annotated[str | None, Query(max_length=60)] = None,
     page: Annotated[int, Query(ge=1, le=10_000)] = 1, limit: Annotated[int, Query(ge=1, le=100)] = 25,
 ):
-    """Los datos tal y como están guardados, del más nuevo al más antiguo."""
+    """Los datos tal y como están guardados, del más nuevo al más antiguo (los cargadores, por su identificador).
+
+    `resort_id` no sirve para gasolineras ni cargadores, que no son de ninguna estación. En tráfico, da las
+    incidencias a menos de 40 km de ella."""
     name = collection.value
-    query = {"_id" if name == "resorts" else "resort_id": resort_id} if resort_id else {}
-    order = {"resort_status": ("measured_at", -1), "resorts": ("lon", 1)}.get(name, ("date", -1))
+    field = {"resorts": "_id", "traffic_incidents": "resorts.id"}.get(name, "resort_id")
+    query = {field: resort_id} if resort_id else {}
+    order = {"resort_status": ("measured_at", -1), "resorts": ("lon", 1), "traffic_incidents": ("started_at", -1),
+             "charging_points": ("site_id", 1)}.get(name, ("date", -1))
     cursor = db[name].find(query).sort([order, ("_id", 1)]).skip((page - 1) * limit).limit(limit)
     rows = [doc async for doc in cursor]
     return {"items": jsonable_encoder(rows, custom_encoder={ObjectId: str}), "page": page, "limit": limit,
             "total": await db[name].count_documents(query)}
 
 
-@health_router.get("/health")
+@health_router.get("/health", responses=example(
+    {"status": "ok", "database": {"status": "ok", "primary": "mongo1:27017", "nodes": [
+        {"name": "mongo1:27017", "state": "primary"}, {"name": "mongo2:27017", "state": "secondary"},
+        {"name": "mongo3:27017", "state": "secondary"}]},
+     "cache": {"status": "ok"}, "ingestion": {"status": "ok", "protocol": "gRPC"}, "sources": {"meteo": _SOURCE}}))
 async def health(request: Request, response: Response):
     """Estado de la base de datos (cada nodo) y de Redis. Da 503 si la base de datos no responde.
 

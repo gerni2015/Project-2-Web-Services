@@ -21,7 +21,8 @@ from ingestion.v1 import ingestion_pb2 as pb
 from ingestion.v1 import ingestion_pb2_grpc as rpc
 
 from ..errors import ApiError
-from . import SECRET_HEADER
+from ..logs import request_id_var
+from . import REQUEST_ID_HEADER, SECRET_HEADER
 
 WATCH_TIMEOUT = 15 * 60  # el progreso de una ejecucion se puede seguir, como mucho, 15 minutos
 CONNECT_TIMEOUT = 1.0  # sin conexion en 1 s, el servicio se da por caido (503), sin esperar al tiempo limite
@@ -88,8 +89,13 @@ class IngestionClient:
     def __init__(self, url: str, secret: str, timeout: float):
         self.channel = grpc.aio.insecure_channel(url)
         self.stub = rpc.IngestionStub(self.channel)
-        self.metadata = ((SECRET_HEADER, secret),)
+        self.secret = secret
         self.timeout = timeout
+
+    @property
+    def metadata(self) -> tuple:
+        """El secreto y el request_id: asi los logs de la ingesta llevan el de la peticion que la lanzo."""
+        return (SECRET_HEADER, self.secret), (REQUEST_ID_HEADER, request_id_var.get() or "")
 
     async def _connected(self) -> None:
         """Si el contenedor esta parado, gRPC reintenta hasta el tiempo limite: aqui se corta antes, con 503."""

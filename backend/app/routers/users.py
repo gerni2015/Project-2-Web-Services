@@ -7,9 +7,9 @@ from fastapi import APIRouter, Query
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
-from ..errors import ApiError, errors
+from ..errors import ApiError, errors, example
 from ..logs import event
-from ..schemas import Role, RoleIn, UserOut, UserPage, UserUpdate
+from ..schemas import USER_EXAMPLE, Role, RoleIn, UserOut, UserPage, UserUpdate
 from ..security import AdminUser, CurrentUser, Db, hash_password, verify_password
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -31,7 +31,8 @@ async def _keep_one_admin(db, user: dict) -> None:
         raise ApiError(409, "last_admin", "Es el único administrador: nombra a otro antes.")
 
 
-@router.get("", response_model=UserPage, responses=errors(400, 401, 403))
+@router.get("", response_model=UserPage, responses=example(
+    {"items": [USER_EXAMPLE], "page": 1, "limit": 20, "total": 1}, 400, 401, 403))
 async def list_users(
     db: Db, _: AdminUser,
     page: Annotated[int, Query(ge=1, le=10_000)] = 1,
@@ -51,13 +52,13 @@ async def list_users(
             "total": await db.users.count_documents(query)}
 
 
-@router.get("/{user_id}", response_model=UserOut, responses=errors(401, 403, 404))
+@router.get("/{user_id}", response_model=UserOut, responses=example(USER_EXAMPLE, 401, 403, 404))
 async def get_user(user_id: str, db: Db, caller: CurrentUser):
     """Tu perfil, o el de cualquiera si eres admin."""
     return UserOut.of(await _find(db, user_id, caller))
 
 
-@router.put("/{user_id}", response_model=UserOut, responses=errors(400, 401, 403, 404, 409))
+@router.put("/{user_id}", response_model=UserOut, responses=example(USER_EXAMPLE, 400, 401, 403, 404, 409))
 async def update_user(user_id: str, body: UserUpdate, db: Db, caller: CurrentUser):
     """Cambia solo los campos enviados. Para tu propia clave o email hace falta la clave actual."""
     user = await _find(db, user_id, caller)
@@ -93,7 +94,7 @@ async def delete_user(user_id: str, db: Db, caller: CurrentUser):
     event("user_deleted", target_user_id=user_id)
 
 
-@router.put("/{user_id}/role", response_model=UserOut, responses=errors(400, 401, 403, 404, 409))
+@router.put("/{user_id}/role", response_model=UserOut, responses=example(USER_EXAMPLE, 400, 401, 403, 404, 409))
 async def change_role(user_id: str, body: RoleIn, db: Db, caller: AdminUser):
     """Cambia el rol. Solo admin. Tiene efecto en la siguiente petición de esa persona."""
     user = await _find(db, user_id, caller)

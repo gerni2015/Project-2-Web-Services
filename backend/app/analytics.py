@@ -26,6 +26,12 @@ def freshness(source: str, doc: dict | None) -> dict:
     return {"source": source, "updated_at": when, "age_hours": round(max(age, 0), 1), "stale": age > STALE_HOURS[source]}
 
 
+async def last_data(db, *names: str) -> list[dict]:
+    """De cuando es lo ultimo guardado de cada fuente. Para lo que resume muchos dias o estaciones."""
+    field = {"pistas": "measured_at", "carburantes": "date"}
+    return [freshness(n, await db[DATA[n]].find_one(sort=[(field.get(n, "updated_at"), -1)])) for n in names]
+
+
 def public_resort(r: dict) -> dict:
     return {"id": r["_id"], **{k: r[k] for k in ("name", "short", "region", "lat", "lon", "base_m", "top_m", "access")}}
 
@@ -161,6 +167,7 @@ async def snow_vs_slopes(db, resort: dict, start: date, end: date) -> dict:
         "correlation": pearson([a for a, _ in pairs], [b for _, b in pairs]), "paired_days": len(pairs),
         "missing": {"meteo": [p["date"] for p in series if p["snow_depth_cm"] is None],
                     "pistas": [p["date"] for p in series if p["slopes_open_pct"] is None]},
+        "sources": await last_data(db, "pistas", "meteo"),
         "demo": is_demo(*weather.values(), *status.values()),
     }
 
@@ -230,4 +237,5 @@ async def compare_regions(db, start: date, end: date) -> dict:
             "coverage_pct": {k: round(100 * len(v) / expected) if expected else 0 for k, v in found.items()},
         })
     return {"from": start, "to": end, "regions": rows,
+            "sources": await last_data(db, "pistas", "meteo", "afluencia", "carburantes"),
             "demo": is_demo(latest, *weather.values(), *status.values(), *crowds.values())}

@@ -113,3 +113,12 @@ def test_formulas():
     assert day_score(100, None, 10, "low") ["missing"] == ["fresh_snow"]
     assert pearson([1, 2, 3, 4, 5], [5, 4, 3, 2, 1]) == -1
     assert pearson([1, 1, 1, 1, 1], [1, 2, 3, 4, 5]) is None
+
+
+def test_summaries_say_how_old_the_data_is(api, mongo):
+    old = datetime.now(UTC) - timedelta(hours=30)
+    mongo.resort_status.insert_one({"resort_id": "cerler", "measured_at": old, "is_open": True, "slopes_open_pct": 50})
+    for url in ("/analytics/plan", "/analytics/regions/compare", "/analytics/snow-vs-open-slopes?resort_id=cerler"):
+        sources = {s["source"]: s for s in api.get(url).json()["sources"]}
+        assert sources["pistas"]["age_hours"] == 30 and sources["pistas"]["stale"] is True
+        assert sources["meteo"]["updated_at"] is None  # sin datos: se dice, no se inventa

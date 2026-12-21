@@ -73,3 +73,8 @@ _TEXTS = {400: "Datos no vÃ¡lidos", 401: "Falta el token, ha caducado o no es vÃ
 def errors(*codes: int) -> dict:
     """Documenta los errores posibles de un endpoint en OpenAPI."""
     return {c: {"model": ErrorResponse, "description": _TEXTS[c]} for c in codes}
+
+
+def example(body: dict, *codes: int, status: int = 200) -> dict:
+    """Documenta en OpenAPI un ejemplo de respuesta y los errores posibles."""
+    return {status: {"content": {"application/json": {"example": body}}}, **errors(*codes)}

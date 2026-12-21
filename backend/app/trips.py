@@ -3,8 +3,8 @@ import asyncio
 from collections import defaultdict
 from datetime import date, timedelta
 
-from .analytics import (WEATHER_FIELDS, _crowds, _latest_status, _weather, conditions, freshness, is_demo, pick,
-                        public_resort, today)
+from .analytics import (WEATHER_FIELDS, _crowds, _latest_status, _weather, conditions, freshness, is_demo, last_data,
+                        pick, public_resort, today)
 from . import traffic
 from .resorts import CITIES
 from .route import along, choose_stop
@@ -161,4 +161,5 @@ async def plan(db, origin: str, start: date, end: date, priority: str) -> dict:
     items.sort(key=lambda i: -i["score"])
     return {"origin": {"id": origin, "name": CITIES[origin][0]}, "from": start, "to": end, "priority": priority,
             "open_known": bool(status), "items": items, "excluded": excluded,
+            "sources": await last_data(db, "pistas", "meteo", "afluencia"),
             "demo": is_demo(*weather.values(), *status.values())}

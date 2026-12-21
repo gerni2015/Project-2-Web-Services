@@ -2,7 +2,10 @@
 
 El servidor gRPC es el de verdad, arrancado dentro de los tests (fixture `ingestion` de conftest.py).
 """
+import io
 import json
+import logging
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import grpc
@@ -16,6 +19,7 @@ from test_etl import answer
 from app import external
 from app.config import get_settings
 from app.ingestion.client import IngestionClient
+from app.logs import JsonFormatter
 from app.main import app
 
 REAL = httpx.AsyncClient
@@ -138,7 +142,7 @@ def test_history_and_results_are_the_same_through_grpc_and_from_mongodb(api, adm
 
 def test_only_a_down_service_uses_the_fallback(api, admin, monkeypatch):
     """Un secreto mal puesto es un fallo de configuracion: se ve, no se tapa con el respaldo."""
-    monkeypatch.setattr(app.state.ingestion, "metadata", (("x-ingestion-secret", "otro"),))
+    monkeypatch.setattr(app.state.ingestion, "secret", "otro")
     assert api.get("/etl/meteo/history", headers=bearer(admin)).status_code == 500
 
 
@@ -159,3 +163,23 @@ def test_grpc_errors_become_http_in_one_place():
     assert {code: to_http(Failed(code)).status for code in cases} == cases
     paused = to_http(Failed(grpc.StatusCode.FAILED_PRECONDITION, [("retry-after", "120")]))
     assert paused.code == "source_paused" and paused.headers == {"Retry-After": "120"}
+
+
+def test_the_request_id_reaches_the_logs_of_the_ingestion_service(api, admin, meteo):
+    out = io.StringIO()
+    handler = logging.StreamHandler(out)
+    handler.setFormatter(JsonFormatter())
+    logger = logging.getLogger("pyrenees")
+    logger.addHandler(handler)
+    level = logger.level
+    logger.setLevel("INFO")
+    try:
+        r = api.post("/etl/meteo/run", headers=bearer(admin))
+        wait_run(api, admin, "meteo", r.json()["run_id"])
+        time.sleep(0.2)  # la linea etl_finished se escribe justo despues de apuntar el final
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(level)
+    lines = [json.loads(line) for line in out.getvalue().splitlines()]
+    for message in ("ingestion_run_started", "etl_finished"):
+        assert [x["request_id"] for x in lines if x["message"] == message] == [r.headers["X-Request-ID"]]

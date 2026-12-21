@@ -88,3 +88,29 @@ def test_request_logs_say_the_user_and_the_load_test(api, user, caplog):
     load, ana = _lines(caplog, "request")
     assert load["test"] == "con-cache-50" and load["user"] is None
     assert ana["test"] is None and ana["user"] == "ana@example.com"
+
+
+def test_every_endpoint_has_examples_in_openapi(api):
+    docs = api.get("/openapi.json").json()
+    without = []
+    for path, methods in docs["paths"].items():
+        for method, op in methods.items():
+            good = next(r for code, r in op["responses"].items() if code.startswith("2"))
+            if not all("example" in c for c in good.get("content", {}).values()):
+                without.append(f"{method} {path}: respuesta")
+            if body := op.get("requestBody"):
+                schema = docs["components"]["schemas"][body["content"]["application/json"]["schema"]["$ref"].split("/")[-1]]
+                if not any("examples" in field for field in schema["properties"].values()):
+                    without.append(f"{method} {path}: envio")
+    assert without == []
+
+
+def test_admins_see_the_raw_data_of_traffic_and_chargers(api, mongo, admin):
+    mongo.traffic_incidents.insert_many([
+        {"source": "dgt", "incident_id": str(n), "resorts": [{"id": r, "km": 3}], "started_at": None}
+        for n, r in enumerate(["cerler", "grandvalira"])])
+    mongo.charging_points.insert_one({"site_id": "1", "name": "Uno", "location": {"type": "Point", "coordinates": [0.5, 42.5]}})
+    everything = api.get("/admin/data/traffic_incidents", headers=bearer(admin)).json()
+    cerler = api.get("/admin/data/traffic_incidents?resort_id=cerler", headers=bearer(admin)).json()
+    assert everything["total"] == 2 and [i["incident_id"] for i in cerler["items"]] == ["0"]
+    assert api.get("/admin/data/charging_points", headers=bearer(admin)).json()["items"][0]["name"] == "Uno"
