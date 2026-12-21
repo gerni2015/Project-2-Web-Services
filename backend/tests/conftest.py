@@ -1,5 +1,7 @@
 """Los tests usan el MongoDB y el Redis reales de Docker, en una base de datos aparte."""
 import asyncio
+import threading
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -8,7 +10,9 @@ from redis import Redis
 
 from app import bootstrap, usage
 from app.config import get_settings
+from app.cache import create_redis
 from app.db import create_client
+from app.ingestion.server import serve
 from app.main import app
 
 PASSWORD = "una-clave-larga"
@@ -31,7 +35,29 @@ def mongo():
 
 
 @pytest.fixture(scope="session")
-def api(mongo):
+def ingestion(mongo):
+    """El servicio de ingesta (gRPC) de verdad, en un hilo aparte con su propio bucle: sin contenedor."""
+    settings, ready, box = get_settings(), threading.Event(), {}
+
+    def main():
+        async def go():
+            async with create_client() as client:
+                box["server"] = await serve(client[settings.mongo_db], create_redis(), settings.ingestion_port)
+                ready.set()
+                await box["server"].wait_for_termination()
+        box["loop"] = asyncio.new_event_loop()
+        box["loop"].run_until_complete(go())
+
+    thread = threading.Thread(target=main, daemon=True)
+    thread.start()
+    assert ready.wait(15), "no ha arrancado el servicio de ingesta"
+    yield box
+    asyncio.run_coroutine_threadsafe(box["server"].stop(None), box["loop"]).result(10)
+    thread.join(10)
+
+
+@pytest.fixture(scope="session")
+def api(mongo, ingestion):
     with TestClient(app) as client:
         yield client
 
@@ -58,16 +84,24 @@ def bearer(tokens):
     return {"Authorization": f"Bearer {tokens['access_token']}"}
 
 
+def wait_run(api, admin, source: str, run_id: str) -> dict:
+    """Espera a que acabe una ejecucion del servicio de ingesta y la devuelve (GET /runs/{id}, por gRPC)."""
+    for _ in range(300):
+        run = api.get(f"/etl/{source}/runs/{run_id}", headers=bearer(admin)).json()
+        if run["status"] != "running":
+            return run
+        time.sleep(0.05)
+    raise AssertionError("la ejecucion no ha acabado en 15 s")
+
+
 def run_etl(api, admin, source: str) -> dict:
     """Lanza un ETL a mano y devuelve su ejecucion, ya acabada.
 
-    La API contesta 202 y lo ejecuta en segundo plano; el cliente de los tests espera a que acabe.
+    La API contesta 202 y el servicio de ingesta lo ejecuta aparte; el test espera a que acabe.
     """
     started = api.post(f"/etl/{source}/run", headers=bearer(admin))
     assert started.status_code == 202, started.text
-    run = api.get(f"/etl/{source}/results", headers=bearer(admin)).json()["last_run"]
-    assert run["_id"] == started.json()["run_id"]
-    return run
+    return wait_run(api, admin, source, started.json()["run_id"])
 
 
 @pytest.fixture

@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
-from conftest import bearer, run_etl
+from conftest import bearer, run_etl, wait_run
 
 from app import etl, external
 from app.analytics import today
@@ -96,6 +96,7 @@ def test_run_answers_202_at_once_with_the_run_id(api, mongo, admin, meteo):
     assert r.status_code == 202
     body = r.json()
     assert body["status"] == "running" and body["source"] == "meteo" and body["run_id"]
+    wait_run(api, admin, "meteo", body["run_id"])
     run = api.get("/etl/meteo/history", headers=bearer(admin)).json()["items"][0]
     assert run["_id"] == body["run_id"] and run["status"] == "ok"
     assert run["finished_at"] >= run["started_at"] and run["duration_ms"] >= 0
@@ -105,7 +106,7 @@ def test_results_bring_the_last_run_and_the_data(api, admin, meteo):
     assert api.get("/etl/meteo/results", headers=bearer(admin)).json()["last_run"] is None
     run = run_etl(api, admin, "meteo")
     results = api.get("/etl/meteo/results", headers=bearer(admin)).json()
-    assert results["last_run"]["_id"] == run["_id"] and results["total"] == 36
+    assert results["last_run"]["_id"] == run["run_id"] and results["total"] == 36
 
 
 def test_health_has_no_error_until_one_happens(api, admin, meteo):
@@ -175,7 +176,9 @@ def test_after_the_pause_one_trial_call_closes_it_if_it_works(api, mongo, admin,
 def test_one_success_in_between_keeps_it_closed(api, admin, meteo):
     meteo[1].extend([httpx.Response(404), httpx.Response(404), httpx.Response(200, json=answer()), httpx.Response(404)])
     assert [run_etl(api, admin, "meteo")["status"] for _ in range(4)] == ["error", "error", "ok", "error"]
-    assert api.post("/etl/meteo/run", headers=bearer(admin)).status_code == 202
+    last = api.post("/etl/meteo/run", headers=bearer(admin))
+    assert last.status_code == 202
+    wait_run(api, admin, "meteo", last.json()["run_id"])
 
 
 def test_the_scheduler_waits_out_the_pause():

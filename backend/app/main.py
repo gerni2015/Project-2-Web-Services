@@ -10,6 +10,7 @@ from .cache import create_redis
 from .config import get_settings
 from .db import create_client
 from .errors import register_handlers
+from .ingestion.client import IngestionClient
 from .logs import event, setup_logging
 from .routers import admin, analytics, auth, etl, users
 
@@ -20,12 +21,16 @@ async def lifespan(app: FastAPI):
     app.state.mongo = create_client()
     app.state.db = app.state.mongo[get_settings().mongo_db]
     app.state.redis = create_redis()
+    settings = get_settings()
+    # El servicio de ingesta (gRPC). Si esta caido, la API arranca igual y sigue sirviendo lo guardado.
+    app.state.ingestion = IngestionClient(settings.ingestion_url, settings.ingestion_secret, settings.grpc_timeout_seconds)
     writer = asyncio.create_task(usage.flush_forever(app.state.db))
     event("api_started")
     yield
     writer.cancel()
     await usage.flush(app.state.db)
     await app.state.redis.aclose()
+    await app.state.ingestion.close()
     await app.state.mongo.close()
 
 
@@ -35,7 +40,7 @@ app = FastAPI(title="Pyrenees Snow", version="1.0.0", lifespan=lifespan,
 register_handlers(app)
 app.add_middleware(usage.RequestMiddleware)
 app.add_middleware(CORSMiddleware, allow_origins=get_settings().origins, allow_methods=["GET", "POST", "PUT", "DELETE"],
-                   allow_headers=["Authorization", "Content-Type"], expose_headers=["X-Request-ID", "X-Cache"])
+                   allow_headers=["Authorization", "Content-Type", "Idempotency-Key"], expose_headers=["X-Request-ID", "X-Cache", "X-Served-By"])
 
 for router in (auth.router, users.router, analytics.public, analytics.router, etl.router, admin.router, admin.health_router):
     app.include_router(router)

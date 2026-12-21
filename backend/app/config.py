@@ -33,6 +33,14 @@ class Settings(BaseSettings):
     # Puntos de recarga electrica (una vez al dia), de la DGT y el MITERD.
     charging_url: str = "https://nap.dgt.es/datex2/v3/miterd/EnergyInfrastructureTablePublication/electrolineras.xml"
 
+    # Servicio de ingesta (los ETL) por gRPC, solo en la red interna de Docker. El secreto lo comparten la API y
+    # el servicio; vacio, el servicio no acepta ninguna llamada.
+    ingestion_url: str = "etl:50051"
+    ingestion_secret: str = ""
+    ingestion_port: int = 50051
+    grpc_timeout_seconds: float = 5.0
+    ingestion_reads: bool = True  # false: /history y /results van directos a MongoDB, para medir lo que cuesta gRPC
+
     load_demo_data: bool = False
     cache_enabled: bool = True
     cache_ttl_seconds: int = 60

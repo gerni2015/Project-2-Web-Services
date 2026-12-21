@@ -13,7 +13,7 @@ from xml.etree.ElementTree import ParseError
 
 import httpx
 from pymongo import UpdateOne
-from pymongo.errors import PyMongoError
+from pymongo.errors import DuplicateKeyError, PyMongoError
 from redis.exceptions import RedisError
 
 from ..analytics import today
@@ -70,7 +70,7 @@ async def circuit(db, name: str, now: datetime) -> dict:
     return {"circuit": "open", "paused_until": until} if now < until else {"circuit": "half_open", "paused_until": None}
 
 
-async def start(db, redis, name: str, trigger: str, ignore_pause: bool = False) -> dict:
+async def start(db, redis, name: str, trigger: str, ignore_pause: bool = False, request_key: str | None = None) -> dict:
     """Reserva la fuente y apunta la ejecucion en `etl_runs` como "running".
 
     Da 503 si la fuente esta en pausa (circuit breaker) y 409 si ya esta en marcha. `ignore_pause`: la prueba
@@ -94,8 +94,17 @@ async def start(db, redis, name: str, trigger: str, ignore_pause: bool = False) 
         {"source": name, "status": "running", "started_at": {"$lt": now - timedelta(seconds=LOCK_SECONDS)}},
         {"$set": {"status": "error", "error": "Ejecución interrumpida: el proceso se paró antes de acabar."}})
     run = {"source": name, "trigger": trigger, "started_at": now, "finished_at": None, "status": "running",
-           "fetched": None, "saved": 0, "duration_ms": None, "error": None}
-    run["_id"] = (await db.etl_runs.insert_one(dict(run))).inserted_id
+           "stage": "Descargando los datos de la fuente", "fetched": None, "saved": 0, "duration_ms": None, "error": None}
+    if request_key:  # la clave de idempotencia del servicio de ingesta (gRPC): ver ingestion/server.py
+        run["request_key"] = request_key
+    try:
+        run["_id"] = (await db.etl_runs.insert_one(dict(run))).inserted_id
+    except DuplicateKeyError:  # esa clave ya tiene su ejecucion: se suelta la reserva que se acaba de hacer
+        try:
+            await redis.delete(f"etl:{name}")
+        except RedisError:
+            pass
+        raise
     return run
 
 
@@ -106,6 +115,9 @@ async def execute(db, redis, run: dict) -> dict:
     try:
         raw = await source.extract()
         result["fetched"] = source.count(raw)
+        # Progreso a medias, para quien siga la ejecucion en directo (WatchRun)
+        await db.etl_runs.update_one({"_id": run["_id"]}, {"$set": {
+            "fetched": result["fetched"], "stage": "Convirtiendo y guardando los datos"}})
         docs = source.transform(raw, today(), run["started_at"])
         if not docs:
             raise ValueError("la fuente no ha devuelto ningún dato")
@@ -118,7 +130,8 @@ async def execute(db, redis, run: dict) -> dict:
             await redis.delete(f"etl:{name}")
         except RedisError:
             pass
-    result |= {"finished_at": datetime.now(UTC), "duration_ms": round((time.perf_counter() - clock) * 1000)}
+    result |= {"finished_at": datetime.now(UTC), "duration_ms": round((time.perf_counter() - clock) * 1000),
+               "stage": "Acabada" if result["status"] == "ok" else "Ha fallado"}
     await db.etl_runs.update_one({"_id": run["_id"]}, {"$set": result})
     run = run | result
     if run["status"] == "ok":

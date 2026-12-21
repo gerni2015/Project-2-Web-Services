@@ -8,6 +8,10 @@ RUN --mount=type=bind,source=certs,target=/certs \
     cat /etc/ssl/certs/ca-certificates.crt $(find /certs -name '*.crt') > /tmp/ca.pem \
     && pip install --no-cache-dir --cert /tmp/ca.pem -r requirements.txt \
     && rm /tmp/ca.pem
+COPY proto ./proto
+# El codigo de gRPC se genera aqui, a partir del contrato: no se edita a mano ni se sube a git.
+RUN mkdir gen && python -m grpc_tools.protoc -I proto --python_out=gen --grpc_python_out=gen ingestion/v1/ingestion.proto
+ENV PYTHONPATH=/srv/gen
 COPY app ./app
 COPY tests ./tests
 RUN useradd --create-home app

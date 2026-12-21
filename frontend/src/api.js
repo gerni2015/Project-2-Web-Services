@@ -23,12 +23,12 @@ function keep(tokens) {
   else localStorage.removeItem(KEY)
 }
 
-async function send(path, { method = 'GET', body } = {}) {
+async function send(path, { method = 'GET', body, headers } = {}) {
   let response
   try {
     response = await fetch(`/api${path}`, {
       method,
-      headers: { ...(body && { 'Content-Type': 'application/json' }), ...(access && { Authorization: `Bearer ${access}` }) },
+      headers: { ...headers, ...(body && { 'Content-Type': 'application/json' }), ...(access && { Authorization: `Bearer ${access}` }) },
       body: body && JSON.stringify(body),
     })
   } catch {
@@ -88,4 +88,28 @@ export async function logout() {
   const token = localStorage.getItem(KEY)
   keep(null)
   if (token) await send('/auth/logout', { method: 'POST', body: { refresh_token: token } }).catch(() => {})
+}
+
+/** Eventos del servidor (SSE) con el token: EventSource no deja mandarlo, asi que se leen con fetch.
+ *  Llama a onEvent(nombre, datos) por cada evento y acaba cuando el servidor cierra. */
+export async function events(path, onEvent, signal) {
+  const open = () => fetch(`/api${path}`, { headers: { Accept: 'text/event-stream', ...(access && { Authorization: `Bearer ${access}` }) }, signal })
+  let response = await open().catch(() => { throw new ApiError(0) })
+  if (response.status === 401) { await refresh(); response = await open() }
+  if (!response.ok) throw new ApiError(response.status, await response.json().catch(() => null))
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+  let buffer = ''
+  for (;;) {
+    const { value, done } = await reader.read()
+    if (done) return
+    buffer += value
+    let end
+    while ((end = buffer.indexOf('\n\n')) >= 0) {
+      const block = buffer.slice(0, end)
+      buffer = buffer.slice(end + 2)
+      const name = block.match(/^event: (.*)$/m)?.[1] ?? 'message'
+      const data = block.match(/^data: (.*)$/m)?.[1]
+      if (data) onEvent(name, JSON.parse(data))
+    }
+  }
 }
